@@ -23,7 +23,7 @@ Six color moods, one tap to set. There are **no scores**, because moods aren't o
 | Irritable | `#E53935` red | frustrated, snappy, angry, impatient, touchy, everyone's annoying |
 | Drained | `#90A4AE` blue-grey | tired, foggy, can't focus, sleepy, achey |
 
-**Body** tags, separate from mood: nausea, cramping, bloating, headaches, horny. A "+ Custom" chip at the end of
+**Body** tags, separate from mood: nausea, cramping, bloating, headaches, horny. A "+ custom" chip at the end of
 the Body row opens a free-text note.
 
 On the widget, tapping a tile logs the mood right away. In the app, the tiles, tags and note are a draft until you
@@ -45,7 +45,7 @@ way.
 
 ## Nudges
 
-Observers can send one of three nudges: "💛 Thinking of you", "How are you doing?" or "Mood update?". The tracker
+Observers can send one of two nudges: "💛 Thinking of you" or "How are you doing?". The tracker
 gets a notification that opens the app. It's limited to one per minute per observer, and it only arrives once Firebase
 is connected (see below).
 

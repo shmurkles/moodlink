@@ -120,7 +120,6 @@ object MoodNotifier {
     val NUDGES = linkedMapOf(
         "thinking" to "💛 Thinking of you",
         "checkin" to "How are you doing?",
-        "update" to "Mood update?",
     )
 
     /** Tracker side: an observer sent a nudge. Tapping opens the app to set a mood. */

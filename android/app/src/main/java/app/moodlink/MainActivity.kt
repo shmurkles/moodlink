@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.appwidget.updateAll
 import app.moodlink.notify.MoodNotifier
 import app.moodlink.push.PushService
+import app.moodlink.ui.DayTheme
 import app.moodlink.ui.MoodWaves
 import app.moodlink.ui.averageColor
 import app.moodlink.ui.spans
@@ -63,7 +64,7 @@ class MainActivity : ComponentActivity() {
         }
         val session = Session(this)
         val api = Api(session)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { App(session, api) } } }
+        setContent { App(session, api) }
     }
 }
 
@@ -92,6 +93,19 @@ private fun App(s: Session, api: Api) {
         MoodNotifier.start(ctx) // shows the status notification for trackers, clears it otherwise
     }
 
+    // The whole app takes the day color: the last 24h average for the tracker (yourself, or who you watch).
+    var dayColor by remember { mutableStateOf<Color?>(null) }
+    var dayColorTick by remember { mutableStateOf(0) }
+    LaunchedEffect(screen, dayColorTick) {
+        val who = when { !s.loggedIn -> ""; s.role == "tracker" -> s.userId; else -> s.watchId }
+        if (who.isEmpty()) { dayColor = null; return@LaunchedEffect }
+        val now = java.time.Instant.now()
+        val from = now.minus(java.time.Duration.ofHours(24))
+        runCatching { api.entries(who, from, now) }
+            .onSuccess { dayColor = averageColor(spans(it, from, now, now)) }
+            .onFailure { android.util.Log.w("Moodlink", "day color failed", it) }
+    }
+
     val logout = { MoodNotifier.stop(ctx); s.clear(); screen = Screen.Login }
 
     // Renew the session on every open; if the server says it's gone, go back to login instead of failing quietly.
@@ -101,13 +115,15 @@ private fun App(s: Session, api: Api) {
     LaunchedEffect(Unit) {
         AuthEvents.lost.collect { MoodNotifier.stop(ctx); screen = Screen.Login }
     }
-    when (screen) {
+    DayTheme(dayColor) { Surface(Modifier.fillMaxSize()) { when (screen) {
         Screen.Login -> LoginScreen(s, api) { screen = home() }
         Screen.Role -> RoleScreen(api) { screen = home() }
-        Screen.Tracker -> TrackerHome(s, api, onStats = { statsFor = s.userId; screen = Screen.Stats }, onLogout = logout)
-        Screen.Observer -> ObserverHome(s, api, onStats = { statsFor = it; screen = Screen.Stats }, onLogout = logout)
+        Screen.Tracker -> TrackerHome(s, api, onStats = { statsFor = s.userId; screen = Screen.Stats },
+            onSubmitted = { dayColorTick++ }, onLogout = logout)
+        Screen.Observer -> ObserverHome(s, api, onStats = { statsFor = it; screen = Screen.Stats },
+            onLoaded = { dayColorTick++ }, onLogout = logout)
         Screen.Stats -> StatsScreen(api, statsFor, onBack = { screen = home() })
-    }
+    } } }
 }
 
 // ---------------------------------------------------------------------------
@@ -246,7 +262,7 @@ fun TagChips(tags: List<Tag>, selected: Set<String>, accent: Color, trailing: @C
 }
 
 @Composable
-private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () -> Unit) {
+private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: () -> Unit, onLogout: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -274,16 +290,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
         mood = savedMood; tags = savedTags; note = savedNote
     }
     // Pick up moods set from the widget / another device.
-    // Bottom buttons take the time-weighted average mood color of the last 24 hours.
-    var dayColor by remember { mutableStateOf<Color?>(null) }
-    suspend fun loadDayColor() {
-        val now = java.time.Instant.now()
-        val from = now.minus(java.time.Duration.ofHours(24))
-        runCatching { api.entries(s.userId, from, now) }
-            .onSuccess { dayColor = averageColor(spans(it, from, now, now)) }
-            .onFailure { android.util.Log.w("Moodlink", "24h color failed", it) }
-    }
-    LaunchedEffect(Unit) { runCatching { api.refreshMyMood() }; loadSaved(); loadDayColor() }
+    LaunchedEffect(Unit) { runCatching { api.refreshMyMood() }; loadSaved() }
 
     val dirty = mood != null && (mood != savedMood || tags != savedTags || note != savedNote)
 
@@ -297,7 +304,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             TrackerWidget().updateAll(ctx)
             MoodNotifier.refresh(ctx)
-            launch { loadDayColor() }
+            onSubmitted()
             burst.snapTo(0f)
             burst.animateTo(1f, tween(1800, easing = LinearEasing))
             burst.snapTo(0f)
@@ -331,13 +338,13 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
                     TextButton(onClick = { showBody = !showBody }, contentPadding = PaddingValues(0.dp)) {
                         Text(if (showBody) "Body ▴" else "Body ▾")
                     }
-                    if (showBody) TagChips(BODY_TAGS, tags, Color(0xFF78909C), trailing = {
+                    if (showBody) TagChips(BODY_TAGS, tags, MaterialTheme.colorScheme.primary, trailing = {
                         // custom note lives in the body row, right after the last symptom
                         FilterChip(
                             selected = showNote || note.isNotBlank(),
                             onClick = { showNote = !showNote },
-                            colors = FilterChipDefaults.filterChipColors(containerColor = Color.White, selectedContainerColor = lerp(Color.White, Color(0xFF78909C), 0.35f)),
-                            label = { Text(if (note.isNotBlank() && !showNote) "\"${note.take(16)}${if (note.length > 16) "..." else ""}\"" else "+ Custom") },
+                            colors = FilterChipDefaults.filterChipColors(containerColor = Color.White, selectedContainerColor = lerp(Color.White, MaterialTheme.colorScheme.primary, 0.35f)),
+                            label = { Text(if (note.isNotBlank() && !showNote) "\"${note.take(16)}${if (note.length > 16) "..." else ""}\"" else "+ custom") },
                         )
                     }) { k -> tags = if (k in tags) tags - k else tags + k }
                     if (showBody && showNote) {
@@ -373,15 +380,10 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
 
         HorizontalDivider()
-        // neutral charcoal until something is logged, so it never reads as one of the six moods
-        val accent by animateColorAsState(dayColor ?: Color(0xFF424242), tween(900), label = "accent")
-        val onAccent = if (accent.luminance() > 0.45f) Color(0xFF1F1F1F) else Color.White
-        val accentText = if (accent.luminance() > 0.35f) lerp(accent, Color.Black, 0.45f) else accent
-        Button(onClick = onStats, modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)) { Text("My stats") }
+        // these follow the app theme, i.e. the 24h day color
+        Button(onClick = onStats, modifier = Modifier.fillMaxWidth()) { Text("My stats") }
         OutlinedButton(modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = accentText),
-            border = androidx.compose.foundation.BorderStroke(1.dp, accentText.copy(alpha = 0.6f)),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
             onClick = {
                 scope.launch { invite = runCatching { api.createInvite() }.getOrElse { "Error: ${it.message}" } }
             }) { Text("Invite an observer") }
@@ -397,33 +399,36 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
                     Text("Share this code (valid 24h)", fontSize = 14.sp, color = Color.Gray)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(invite, Modifier.weight(1f), fontSize = 34.sp, letterSpacing = 6.sp, fontWeight = FontWeight.Medium)
-                        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = accentText), onClick = {
+                        OutlinedButton(onClick = {
                             clipboard.setText(androidx.compose.ui.text.AnnotatedString(invite)); copied = true
                         }) { Text(if (copied) "Copied" else "Copy") }
                     }
                 }
             }
         }
-        TextButton(onClick = onLogout, colors = ButtonDefaults.textButtonColors(contentColor = accentText)) { Text("Log out") }
+        TextButton(onClick = onLogout) { Text("Log out") }
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLogout: () -> Unit) {
+private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoaded: () -> Unit, onLogout: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var nudgeStatus by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var list by remember { mutableStateOf<List<Watched>>(emptyList()) }
+    var loaded by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
 
     suspend fun reload() {
         try {
             list = api.watching()
+            loaded = true
             api.refreshWatchCache()
             ObserverWidget().updateAll(ctx)
+            onLoaded() // the person being watched is known now, so the theme can take their day color
         } catch (e: Exception) { error = e.message ?: "Failed" }
     }
     LaunchedEffect(Unit) { reload() }
@@ -433,7 +438,11 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLogo
         list.forEach { w ->
             val m = w.latest?.mood
             val color = m?.color ?: Color(0xFFE0E0E0)
-            ElevatedCard(Modifier.fillMaxWidth().clickable { onStats(w.id) }) {
+            ElevatedCard(
+                Modifier.fillMaxWidth().clickable { onStats(w.id) },
+                // card takes their 24h day color (the theme); the strip is their current mood
+                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            ) {
                 Row(Modifier.height(IntrinsicSize.Min)) {
                     Box(Modifier.width(14.dp).fillMaxHeight().background(color))
                     Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -445,7 +454,7 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLogo
                         if (note.isNotBlank()) Text("“$note”", fontSize = 13.sp)
                         if (m != null) Text("since ${relativeTime(w.latest?.at.orEmpty())}", fontSize = 12.sp, color = Color.Gray)
                     }
-                    Text("Stats ›", Modifier.align(Alignment.CenterVertically).padding(end = 16.dp))
+                    Text("Stats ›", Modifier.align(Alignment.CenterVertically).padding(end = 16.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                 }
             }
             // Nudge: one tap sends the tracker a gentle notification.
@@ -460,23 +469,27 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLogo
                             }
                         },
                         label = { Text(label) },
+                        colors = AssistChipDefaults.assistChipColors(containerColor = Color.White, labelColor = MaterialTheme.colorScheme.primary),
+                        border = AssistChipDefaults.assistChipBorder(enabled = true, borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
                     )
                 }
             }
             nudgeStatus[w.id]?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
         }
 
-        HorizontalDivider()
-        Text("Add someone with their invite code")
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(code, { code = it.uppercase().take(6) }, singleLine = true, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                scope.launch {
-                    try { val w = api.redeem(code); s.watchId = w.id; code = ""; reload() }
-                    catch (e: Exception) { error = e.message ?: "Failed" }
-                }
-            }) { Text("Add") }
+        // An observer follows one person: the code box only shows until they've connected.
+        if (loaded && list.isEmpty()) {
+            Text("Enter the invite code from the person you're checking in on")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(code, { code = it.uppercase().take(6) }, singleLine = true, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = {
+                    scope.launch {
+                        try { val w = api.redeem(code); s.watchId = w.id; code = ""; reload() }
+                        catch (e: Exception) { error = e.message ?: "Failed" }
+                    }
+                }) { Text("Connect") }
+            }
         }
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         TextButton(onClick = onLogout) { Text("Log out") }
