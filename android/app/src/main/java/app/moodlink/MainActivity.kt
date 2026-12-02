@@ -130,7 +130,9 @@ private fun App(s: Session, api: Api, amend: MutableState<String?>) {
             .onFailure { android.util.Log.w("Moodlink", "day color failed", it) }
     }
 
-    val logout = { MoodNotifier.stop(ctx); s.clear(); screen = Screen.Login }
+    // Logging out means a new email code to get back in, so it always asks first.
+    var confirmLogout by remember { mutableStateOf(false) }
+    val logout = { confirmLogout = true }
 
     // Renew the session on every open; if the server says it's gone, go back to login instead of failing quietly.
     LaunchedEffect(Unit) {
@@ -147,7 +149,21 @@ private fun App(s: Session, api: Api, amend: MutableState<String?>) {
         Screen.Observer -> ObserverHome(s, api, onStats = { statsFor = it; screen = Screen.Stats },
             onLoaded = { dayColorTick++ }, onLogout = logout)
         Screen.Stats -> StatsScreen(api, statsFor, onBack = { screen = home() })
-    } } }
+    }
+    if (confirmLogout) AlertDialog(
+        onDismissRequest = { confirmLogout = false },
+        title = { Text("Log out?") },
+        text = { Text("You'll need a new code from your email to sign back in.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmLogout = false
+                MoodNotifier.stop(ctx); s.clear(); screen = Screen.Login
+            }) { Text("Log out") }
+        },
+        dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } },
+        containerColor = Color.White,
+    )
+    } }
 }
 
 // ---------------------------------------------------------------------------
