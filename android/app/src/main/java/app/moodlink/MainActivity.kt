@@ -32,7 +32,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -361,14 +363,30 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
 
             // Submit: colored + enabled when there are changes; afterwards it stays as a quiet "Submitted".
             val c = mood?.color ?: Color(0xFFBDBDBD)
+            // While it says "Submitted" (or is submitting), lighter bands of the mood color rise through it,
+            // like the screen background: a quiet sign the mood went out and is live.
+            val live = mood != null && (saving || (!dirty && savedMood != null))
+            val rise by rememberInfiniteTransition(label = "submitted")
+                .animateFloat(0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "rise")
+            val pill = RoundedCornerShape(50)
             Button(
                 onClick = { submit() },
                 enabled = dirty && !saving,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
+                modifier = Modifier.fillMaxWidth().height(54.dp)
+                    .then(if (live) Modifier.clip(pill).drawBehind {
+                        drawRect(c)
+                        val period = size.height * 1.6f
+                        val start = size.height - rise * period
+                        val light = lerp(c, Color.White, 0.38f)
+                        drawRect(Brush.verticalGradient(
+                            0f to light.copy(alpha = 0f), 0.5f to light.copy(alpha = 0.85f), 1f to light.copy(alpha = 0f),
+                            startY = start, endY = start + period, tileMode = TileMode.Repeated,
+                        ))
+                    } else Modifier),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = c, contentColor = mood?.onColor() ?: Color.White,
                     // once submitted it keeps the mood's color; only the label changes
-                    disabledContainerColor = if (mood != null) c else lerp(Color.White, c, 0.18f),
+                    disabledContainerColor = if (mood != null) Color.Transparent else lerp(Color.White, c, 0.18f),
                     disabledContentColor = mood?.onColor() ?: Color(0xFF616161),
                 ),
             ) {
