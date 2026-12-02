@@ -11,7 +11,11 @@ import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.cornerRadius
+import androidx.glance.LocalContext
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.lerp
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.*
@@ -51,49 +55,84 @@ class ObserverWidget : GlanceAppWidget() {
     @Composable
     private fun Content(s: Session) {
         val mood = Mood.of(s.watchMood)
-        // Whole widget takes the mood's color, so it reads at a glance.
-        val bg = mood?.color ?: Color(0xFFF2F2F2)
-        val fg = ColorProvider(mood?.onColor() ?: Color(0xFF1F1F1F))
-        Column(
-            GlanceModifier.fillMaxSize().background(ColorProvider(bg)).cornerRadius(16.dp).padding(10.dp)
+        val ink = Color(0xFF1F1F1F)
+        // Same look as the tracker's widget: light frame with the rising wave bands in the mood's color,
+        // the mood on a solid card with a darker edge, and a grey button underneath.
+        val waveColor = mood?.color?.toArgb() ?: s.dayColorArgb.takeIf { it != 0L }?.toInt() ?: 0xFFB0BEC5.toInt()
+        Box(GlanceModifier.fillMaxSize().background(ColorProvider(Color(0xFFFAFAFA))).cornerRadius(16.dp)) {
+            AndroidRemoteViews(WidgetWaves.remoteViews(LocalContext.current, waveColor), GlanceModifier.fillMaxSize())
+            Column(GlanceModifier.fillMaxSize().padding(12.dp)) {
+                when {
+                    !s.loggedIn || s.role != "observer" -> Message("Open Moodlink to sign in")
+                    s.watchId.isEmpty() -> Message("Add someone with an invite code")
+                    else -> {
+                        MoodCard(s, mood)
+                        Spacer(GlanceModifier.height(6.dp))
+                        // one tap sends a "mood update?" push (same as the app's reminder button)
+                        Box(
+                            GlanceModifier.fillMaxWidth().cornerRadius(14.dp).background(Color(0xFFEEEEEE)).padding(vertical = 10.dp)
+                                .clickable(actionRunCallback<RemindAction>()),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Send a reminder", style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ColorProvider(Color(0xFF555555))))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ColumnScope.Message(text: String) {
+        Box(
+            GlanceModifier.fillMaxWidth().defaultWeight().cornerRadius(14.dp).background(Color.White).padding(12.dp)
                 .clickable(actionStartActivity<MainActivity>()),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalAlignment = Alignment.CenterVertically,
+            contentAlignment = Alignment.Center,
         ) {
-            when {
-                !s.loggedIn || s.role != "observer" ->
-                    Text("Open Moodlink to sign in", style = TextStyle(textAlign = TextAlign.Center))
-                s.watchId.isEmpty() ->
-                    Text("Add someone with an invite code", style = TextStyle(textAlign = TextAlign.Center))
-                else -> {
-                    Text(mood?.label ?: "No check-ins yet",
-                        style = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold, color = fg))
-                    val tagList = s.watchTags.split(',')
-                    // how she feels, then body symptoms on their own tinted pill so the two don't blur together
-                    val feel = moodTagsText(tagList)
-                    if (feel.isNotEmpty()) {
-                        Text(feel, maxLines = 2, style = TextStyle(fontSize = 12.sp, textAlign = TextAlign.Center, color = fg))
-                    }
-                    val body = bodyTagsText(tagList)
-                    if (body.isNotEmpty()) {
-                        Spacer(GlanceModifier.height(3.dp))
-                        Text("body: $body", maxLines = 1,
-                            modifier = GlanceModifier.background(ColorProvider(Color.Black.copy(alpha = 0.16f)))
-                                .cornerRadius(8.dp).padding(horizontal = 7.dp, vertical = 2.dp),
-                            style = TextStyle(fontSize = 11.sp, fontStyle = FontStyle.Italic, color = fg))
-                    }
-                    if (s.watchNote.isNotBlank()) {
-                        Text("“${s.watchNote.take(60)}”", maxLines = 2,
-                            style = TextStyle(fontSize = 11.sp, textAlign = TextAlign.Center, color = fg))
-                    }
-                    if (mood != null) Text(relativeTime(s.watchAt), style = TextStyle(fontSize = 10.sp, color = fg))
-                    Spacer(GlanceModifier.height(6.dp))
-                    // one tap sends her a "mood update?" push (same as the app's Reminder button)
-                    Text("Remind",
-                        modifier = GlanceModifier.background(ColorProvider(Color.White.copy(alpha = 0.9f)))
-                            .cornerRadius(12.dp).padding(horizontal = 14.dp, vertical = 5.dp)
-                            .clickable(actionRunCallback<RemindAction>()),
-                        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = ColorProvider(Color(0xFF1F1F1F))))
+            Text(text, style = TextStyle(fontSize = 14.sp, textAlign = TextAlign.Center, color = ColorProvider(Color(0xFF1F1F1F))))
+        }
+    }
+
+    @Composable
+    private fun ColumnScope.MoodCard(s: Session, mood: Mood?) {
+        val fill = mood?.color ?: Color(0xFFE6E6E6)
+        val fg = ColorProvider(mood?.onColor() ?: Color(0xFF616161))
+        // darker edge around the solid fill, like the selected tile
+        Box(
+            GlanceModifier.fillMaxWidth().defaultWeight().cornerRadius(14.dp)
+                .background(if (mood != null) lerp(fill, Color.Black, 0.28f) else fill).padding(3.dp)
+                .clickable(actionStartActivity<MainActivity>()),
+        ) {
+            Column(
+                GlanceModifier.fillMaxSize().cornerRadius(11.dp).background(fill).padding(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(mood?.label ?: "No check-ins yet",
+                    style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = fg, textAlign = TextAlign.Center))
+                val tagList = s.watchTags.split(',')
+                val feel = moodTagsText(tagList)
+                if (feel.isNotEmpty()) {
+                    Spacer(GlanceModifier.height(2.dp))
+                    Text(feel, maxLines = 2, style = TextStyle(fontSize = 13.sp, textAlign = TextAlign.Center, color = fg))
+                }
+                // body symptoms on their own tinted pill so the two don't blur together
+                val body = bodyTagsText(tagList)
+                if (body.isNotEmpty()) {
+                    Spacer(GlanceModifier.height(4.dp))
+                    Text("body: $body", maxLines = 1,
+                        modifier = GlanceModifier.background(ColorProvider(Color.Black.copy(alpha = 0.16f)))
+                            .cornerRadius(8.dp).padding(horizontal = 7.dp, vertical = 2.dp),
+                        style = TextStyle(fontSize = 11.sp, fontStyle = FontStyle.Italic, color = fg))
+                }
+                if (s.watchNote.isNotBlank()) {
+                    Spacer(GlanceModifier.height(2.dp))
+                    Text("“${s.watchNote.take(60)}”", maxLines = 2,
+                        style = TextStyle(fontSize = 11.sp, textAlign = TextAlign.Center, color = fg))
+                }
+                if (mood != null) {
+                    Spacer(GlanceModifier.height(4.dp))
+                    Text(relativeTime(s.watchAt), style = TextStyle(fontSize = 11.sp, color = fg))
                 }
             }
         }
