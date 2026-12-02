@@ -216,10 +216,9 @@ class Api(private val s: Session) {
     }
 
     /** Display name of a tracker (yourself, or someone you observe). */
-    suspend fun trackerName(id: String): String {
-        val o = JSONObject(call("GET", "/api/collections/users/records/$id"))
-        return o.optString("name").ifBlank { o.optString("email") }
-    }
+    /** The tracker is always shown as "kitten" (never their email); matches the server's displayName. */
+    @Suppress("UNUSED_PARAMETER")
+    fun trackerName(id: String): String = "kitten"
 
     private suspend fun listEntries(filter: String, sort: String, perPage: Int): List<Entry> {
         val res = JSONObject(call("GET", "/api/collections/mood_entries/records", query = mapOf(

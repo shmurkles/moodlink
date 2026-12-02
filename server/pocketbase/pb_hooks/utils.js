@@ -146,8 +146,9 @@ function computeStats(app, tracker, monthStr, nowMs) {
   };
 }
 
+/** Names shown in the app, widgets and pushes: never the email. The tracker is "kitten", observers are "daddy". */
 function displayName(user) {
-  return user.getString("name") || user.getString("email");
+  return user.getString("role") === "observer" ? "daddy" : "kitten";
 }
 
 /** Send a data push to every registered device of the given users. Returns number of devices targeted. */

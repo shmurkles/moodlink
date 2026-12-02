@@ -54,6 +54,12 @@ strip, a tinted **Reminder** panel, and a **Stats** button.
 To change the set, edit these together: a new migration in `server/pocketbase/pb_migrations/` (allowed values),
 `MOODS` in `server/pocketbase/pb_hooks/utils.js`, and `android/.../Mood.kt`.
 
+## Names
+
+Emails are never shown. Everywhere a name appears (the observer's card and reminder text, stats titles, widget and
+reminder pushes) the tracker is **kitten** and an observer is **daddy**. The login-code email opens with "Hello
+kitten," or "Hello daddy," by role (`displayName` in `pb_hooks/utils.js`, and the `onMailerRecordOTPSend` hook).
+
 ## Staying signed in
 
 Login is by emailed code, once per phone. The app renews its session every time it opens, and the tracker's

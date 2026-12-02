@@ -3,6 +3,17 @@
 // ---------------------------------------------------------------------------
 // Push to observers whenever the tracker logs a mood.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Login code email: greet by role instead of the default "Hello,".
+// ---------------------------------------------------------------------------
+onMailerRecordOTPSend((e) => {
+  const who = e.record.getString("role") === "observer" ? "daddy" : "kitten";
+  const hello = "<p>Hello " + who + ",</p>";
+  const html = e.message.html || "";
+  e.message.html = /<p>\s*Hello,?\s*<\/p>/i.test(html) ? html.replace(/<p>\s*Hello,?\s*<\/p>/i, hello) : hello + html;
+  e.next();
+}, "users");
+
 onRecordAfterCreateSuccess((e) => {
   e.next();
   try {
@@ -49,7 +60,7 @@ routerAdd("GET", "/api/mood/watching", (e) => {
   const trackers = $app.findRecordsByFilter("users", "observers.id ?= {:me}", "name", 50, 0, { me: e.auth.id });
   return e.json(200, trackers.map((t) => ({
     id: t.id,
-    name: t.getString("name") || t.getString("email"),
+    name: u.displayName(t),
     latest: u.latestEntry($app, t.id),
   })));
 }, $apis.requireAuth("users"));
@@ -105,7 +116,7 @@ routerAdd("POST", "/api/mood/redeem", (e) => {
   $app.save(tracker);
   $app.delete(invite);
 
-  return e.json(200, { id: tracker.id, name: tracker.getString("name") || tracker.getString("email") });
+  return e.json(200, { id: tracker.id, name: u.displayName(tracker) });
 }, $apis.requireAuth("users"));
 
 // ---------------------------------------------------------------------------
