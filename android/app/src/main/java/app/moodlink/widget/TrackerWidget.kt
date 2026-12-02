@@ -20,7 +20,10 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.cornerRadius
+import androidx.glance.LocalContext
+import androidx.compose.ui.graphics.toArgb
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.*
@@ -34,7 +37,6 @@ import app.moodlink.MainActivity
 import app.moodlink.Mood
 import app.moodlink.Session
 import app.moodlink.onColor
-import app.moodlink.relativeTime
 
 private val MoodKey = ActionParameters.Key<String>("mood")
 
@@ -78,23 +80,21 @@ class TrackerWidget : GlanceAppWidget() {
         val state = parts.getOrNull(0).orEmpty()
         val pMood = Mood.of(parts.getOrNull(1))
         val age = System.currentTimeMillis() - (parts.getOrNull(2)?.toLongOrNull() ?: Long.MAX_VALUE / 2)
-        Column(GlanceModifier.fillMaxSize().background(bg).cornerRadius(16.dp).padding(10.dp)) {
-            if (pMood != null && (state == "ok" || state == "err") && age < 30 * 60_000L) Prompt(pMood, state == "ok")
-            else Grid(s, if (state == "saving") pMood else Mood.of(s.myMood), saving = state == "saving")
+        val shown = if (state == "saving") pMood else Mood.of(s.myMood)
+        // waves in the current mood's color (or the 24h color before anything is logged), like the app's background
+        val waveColor = (pMood ?: shown)?.color?.toArgb()
+            ?: s.dayColorArgb.takeIf { it != 0L }?.toInt() ?: 0xFFB0BEC5.toInt()
+        Box(GlanceModifier.fillMaxSize().background(bg).cornerRadius(16.dp)) {
+            AndroidRemoteViews(WidgetWaves.remoteViews(LocalContext.current, waveColor), GlanceModifier.fillMaxSize())
+            Column(GlanceModifier.fillMaxSize().padding(12.dp)) {
+                if (pMood != null && (state == "ok" || state == "err") && age < 30 * 60_000L) Prompt(pMood, state == "ok")
+                else Grid(shown)
+            }
         }
     }
 
     @Composable
-    private fun ColumnScope.Grid(s: Session, current: Mood?, saving: Boolean) {
-        Text(
-            when {
-                saving -> "Saving..."
-                current != null -> "${current.label} · ${relativeTime(s.myMoodAt)}  ›"
-                else -> "How are you?  ›"
-            },
-            style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, color = ColorProvider(Ink)),
-            modifier = GlanceModifier.padding(start = 2.dp, bottom = 6.dp).clickable(actionStartActivity<MainActivity>()),
-        )
+    private fun ColumnScope.Grid(current: Mood?) {
         // 2 columns x 3 rows, even 6dp gaps; same look as the app: light tints, the current one solid with a darker edge
         Mood.entries.chunked(2).forEachIndexed { r, row ->
             if (r > 0) Spacer(GlanceModifier.height(6.dp))

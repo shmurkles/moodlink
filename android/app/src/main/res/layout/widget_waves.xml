@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Background of the tracker widget: pre-rendered wave frames, crossfaded in a loop. -->
+<ViewFlipper xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/waves"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:autoStart="true"
+    android:flipInterval="400"
+    android:inAnimation="@anim/wave_in"
+    android:outAnimation="@anim/wave_out" />
