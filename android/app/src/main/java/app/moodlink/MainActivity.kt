@@ -438,23 +438,23 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
         list.forEach { w ->
             val m = w.latest?.mood
             val color = m?.color ?: Color(0xFFE0E0E0)
+            val on = m?.onColor() ?: Color(0xFF1F1F1F)
             ElevatedCard(
                 Modifier.fillMaxWidth().clickable { onStats(w.id) },
-                // card takes their 24h day color (the theme); the strip is their current mood
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                // the card is her current mood, filled like her selected tile; the day color stays on the controls
+                colors = CardDefaults.elevatedCardColors(containerColor = color, contentColor = on),
             ) {
                 Row(Modifier.height(IntrinsicSize.Min)) {
-                    Box(Modifier.width(14.dp).fillMaxHeight().background(color))
-                    Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(w.name, fontSize = 14.sp, color = Color.Gray)
+                    Column(Modifier.weight(1f).padding(18.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(w.name, fontSize = 14.sp, color = on.copy(alpha = 0.75f))
                         Text(m?.label ?: "No check-ins yet", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                         val tagLine = tagsText(w.latest?.tags.orEmpty())
                         if (tagLine.isNotEmpty()) Text(tagLine)
                         val note = w.latest?.note.orEmpty()
-                        if (note.isNotBlank()) Text("“$note”", fontSize = 13.sp)
-                        if (m != null) Text("since ${relativeTime(w.latest?.at.orEmpty())}", fontSize = 12.sp, color = Color.Gray)
+                        if (note.isNotBlank()) Text("\"$note\"", fontSize = 13.sp)
+                        if (m != null) Text("since ${relativeTime(w.latest?.at.orEmpty())}", fontSize = 12.sp, color = on.copy(alpha = 0.75f))
                     }
-                    Text("Stats ›", Modifier.align(Alignment.CenterVertically).padding(end = 16.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                    Text("Stats ›", Modifier.align(Alignment.CenterVertically).padding(end = 16.dp), fontWeight = FontWeight.Medium)
                 }
             }
             // Nudge: one tap sends the tracker a gentle notification.
