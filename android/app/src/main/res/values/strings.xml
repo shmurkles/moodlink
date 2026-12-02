@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Moodlink</string>
+    <string name="tracker_widget_label">Moodlink: log my mood</string>
+    <string name="observer_widget_label">Moodlink: their mood</string>
+    <string name="tracker_widget_desc">Tap how you feel</string>
+    <string name="observer_widget_desc">See how they feel right now</string>
+</resources>

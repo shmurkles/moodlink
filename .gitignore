@@ -1,0 +1,21 @@
+# Secrets / machine-specific
+.env
+**/local.properties
+server/secrets/
+android/app/google-services.json
+
+# Server data
+server/pb_data/
+
+# Build output
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/.idea/
+*.iml
+node_modules/
+
+# OS
+.DS_Store
+Thumbs.db

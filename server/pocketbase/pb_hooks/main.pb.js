@@ -1,0 +1,119 @@
+/// <reference path="../pb_data/types.d.ts" />
+
+// ---------------------------------------------------------------------------
+// Push to observers whenever the tracker logs a mood.
+// ---------------------------------------------------------------------------
+onRecordAfterCreateSuccess((e) => {
+  e.next();
+  try {
+    require(`${__hooks}/utils.js`).notifyObservers(e.app, e.record);
+  } catch (err) {
+    e.app.logger().warn("notifyObservers error", "error", String(err));
+  }
+}, "mood_entries");
+
+// ---------------------------------------------------------------------------
+// GET /api/mood/stats/{tracker}?month=YYYY-MM
+// Monthly time-in-mood totals + per-day heatmap data. Tracker or their observers only.
+// ---------------------------------------------------------------------------
+routerAdd("GET", "/api/mood/stats/{tracker}", (e) => {
+  const u = require(`${__hooks}/utils.js`);
+  let tracker;
+  try {
+    tracker = $app.findRecordById("users", e.request.pathValue("tracker"));
+  } catch (_) {
+    throw new NotFoundError("tracker not found");
+  }
+  if (!u.canView(e.auth, tracker)) throw new ForbiddenError("not one of your trackers");
+
+  const now = Date.now();
+  const month = e.request.url.query().get("month") || u.currentMonth(tracker.getInt("tz_offset"), now);
+  return e.json(200, u.computeStats($app, tracker, month, now));
+}, $apis.requireAuth("users"));
+
+// ---------------------------------------------------------------------------
+// GET /api/mood/watching -> trackers I observe, with their latest mood (observer app + widget)
+// ---------------------------------------------------------------------------
+routerAdd("GET", "/api/mood/watching", (e) => {
+  const u = require(`${__hooks}/utils.js`);
+  const trackers = $app.findRecordsByFilter("users", "observers.id ?= {:me}", "name", 50, 0, { me: e.auth.id });
+  return e.json(200, trackers.map((t) => ({
+    id: t.id,
+    name: t.getString("name") || t.getString("email"),
+    latest: u.latestEntry($app, t.id),
+  })));
+}, $apis.requireAuth("users"));
+
+// ---------------------------------------------------------------------------
+// POST /api/mood/invite -> { code, expires }   (tracker only, valid 24h)
+// ---------------------------------------------------------------------------
+routerAdd("POST", "/api/mood/invite", (e) => {
+  if (e.auth.getString("role") !== "tracker") throw new ForbiddenError("only trackers can invite observers");
+  const u = require(`${__hooks}/utils.js`);
+
+  const rec = new Record($app.findCollectionByNameOrId("invites"));
+  const code = $security.randomStringWithAlphabet(6, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789");
+  const expires = u.pbDate(Date.now() + 24 * 60 * 60 * 1000);
+  rec.set("code", code);
+  rec.set("tracker", e.auth.id);
+  rec.set("expires", expires);
+  $app.save(rec);
+  return e.json(200, { code: code, expires: expires });
+}, $apis.requireAuth("users"));
+
+// ---------------------------------------------------------------------------
+// POST /api/mood/redeem { code } -> adds caller as an observer of the inviting tracker
+// ---------------------------------------------------------------------------
+routerAdd("POST", "/api/mood/redeem", (e) => {
+  const u = require(`${__hooks}/utils.js`);
+  const code = String(e.requestInfo().body.code || "").toUpperCase().trim();
+
+  let invite;
+  try {
+    invite = $app.findFirstRecordByFilter("invites", "code = {:c} && expires > @now", { c: code });
+  } catch (_) {
+    throw new NotFoundError("invalid or expired code");
+  }
+
+  const tracker = $app.findRecordById("users", invite.getString("tracker"));
+  if (tracker.id === e.auth.id) throw new BadRequestError("you can't observe yourself");
+
+  const observers = u.toArr(tracker.getStringSlice("observers"));
+  if (observers.indexOf(e.auth.id) < 0) observers.push(e.auth.id);
+  tracker.set("observers", observers);
+  $app.save(tracker);
+  $app.delete(invite);
+
+  return e.json(200, { id: tracker.id, name: tracker.getString("name") || tracker.getString("email") });
+}, $apis.requireAuth("users"));
+
+// ---------------------------------------------------------------------------
+// POST /api/mood/device { token } -> register/refresh this phone's FCM token
+// ---------------------------------------------------------------------------
+routerAdd("POST", "/api/mood/device", (e) => {
+  const token = String(e.requestInfo().body.token || "");
+  if (!token) throw new BadRequestError("token required");
+
+  let rec;
+  try {
+    rec = $app.findFirstRecordByFilter("devices", "token = {:t}", { t: token });
+  } catch (_) {
+    rec = new Record($app.findCollectionByNameOrId("devices"));
+    rec.set("token", token);
+  }
+  rec.set("user", e.auth.id);
+  $app.save(rec);
+  return e.json(200, { ok: true });
+}, $apis.requireAuth("users"));
+
+// ---------------------------------------------------------------------------
+// POST /api/mood/observers/remove { id } -> tracker removes an observer
+// ---------------------------------------------------------------------------
+routerAdd("POST", "/api/mood/observers/remove", (e) => {
+  const u = require(`${__hooks}/utils.js`);
+  const id = String(e.requestInfo().body.id || "");
+  const me = $app.findRecordById("users", e.auth.id);
+  me.set("observers", u.toArr(me.getStringSlice("observers")).filter((o) => o !== id));
+  $app.save(me);
+  return e.json(200, { ok: true });
+}, $apis.requireAuth("users"));
