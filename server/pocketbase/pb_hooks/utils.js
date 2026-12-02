@@ -202,7 +202,7 @@ function notifyObservers(app, entry) {
   });
 }
 
-const NUDGE_KINDS = ["thinking", "checkin", "update"];
+const NUDGE_KINDS = ["update"]; // the app only asks for mood updates
 
 module.exports = {
   MOODS, NUDGE_KINDS, toArr, pbDate, canView, currentMonth, latestEntry, computeStats,

@@ -34,9 +34,9 @@ import java.util.Locale
 /**
  * Month view for the tracker and observers. No scores.
  * Moods / Details / Body switch every chart on the page:
- *  - summary for the month
- *  - one small donut per week (Mon–Sun)
- *  - calendar: each day split into color bands by time; tap a day for its own breakdown below
+ *  - a timeline + summary for the month (by day), a tapped week (by day) or a tapped day (by hour)
+ *  - one small donut per week (Mon–Sun); tap one to look at that week
+ *  - calendar: each day drawn 12am (top) to midnight (bottom) in time order; tap a day to look at it
  */
 @Composable
 fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
@@ -154,7 +154,7 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
     }
 }
 
-/** Monday-first month grid; each day is split top-to-bottom into bands for the chosen view. */
+/** Monday-first month grid; each day runs 12am (top) to midnight (bottom), colored in time order by the chosen view. */
 @Composable
 private fun Calendar(month: YearMonth, zone: ZoneId, monthSpans: List<Span>, mode: StatMode, selected: LocalDate?, onPick: (LocalDate) -> Unit) {
     val offset = month.atDay(1).dayOfWeek.value - 1

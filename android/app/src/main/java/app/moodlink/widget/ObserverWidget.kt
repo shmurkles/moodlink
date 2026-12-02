@@ -139,7 +139,7 @@ class ObserverWidget : GlanceAppWidget() {
     }
 }
 
-/** Widget "Remind" button: sends the watched person a mood-update reminder and confirms with a toast. */
+/** Widget "Send a reminder" button: sends the watched person a mood-update reminder and confirms with a toast. */
 class RemindAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val s = Session(context)

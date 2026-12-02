@@ -10,7 +10,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
-import java.time.YearMonth
 import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -23,27 +22,6 @@ data class Latest(val mood: Mood?, val tags: List<String>, val note: String, val
 /** One check-in. */
 data class Entry(val id: String, val mood: Mood, val tags: List<String>, val note: String, val at: Instant)
 data class Watched(val id: String, val name: String, val latest: Latest?)
-data class DayStat(
-    val date: String,
-    /** minutes spent in each mood that day (for the color bands) */
-    val perMood: Map<Mood, Int>,
-    val loggedMinutes: Int,
-    val checkins: Int,
-    val dominant: Mood?,
-)
-data class MonthStats(
-    val trackerName: String,
-    val month: String,
-    val totalsMinutes: Map<Mood, Int>,
-    val loggedMinutes: Int,
-    val unloggedMinutes: Int,
-    /** tag key -> number of check-ins it was used on */
-    val tagCounts: Map<String, Int>,
-    /** tag key -> minutes it was on the active mood */
-    val tagMinutes: Map<String, Int>,
-    val days: List<DayStat>,
-    val current: Latest?,
-)
 
 /** Fires when the server rejects our session (expired or revoked), so the UI can go back to login. */
 object AuthEvents {
@@ -191,7 +169,7 @@ class Api(private val s: Session) {
         }
     }
 
-    /** Observer -> tracker gentle push. kind: "thinking" | "checkin" | "update". */
+    /** Observer -> tracker push asking for a mood update (the server allows one a minute). */
     suspend fun nudge(trackerId: String, kind: String) {
         call("POST", "/api/mood/nudge", JSONObject().put("tracker", trackerId).put("kind", kind))
     }
@@ -219,35 +197,6 @@ class Api(private val s: Session) {
     }
 
     // ---- shared --------------------------------------------------------------
-
-    suspend fun stats(trackerId: String, month: YearMonth): MonthStats {
-        val o = JSONObject(call("GET", "/api/mood/stats/$trackerId", query = mapOf("month" to month.toString())))
-        val totals = o.getJSONObject("totalsMinutes")
-        val days = o.getJSONArray("days")
-        val tags = o.optJSONObject("tagCounts") ?: JSONObject()
-        val tagMins = o.optJSONObject("tagMinutes") ?: JSONObject()
-        return MonthStats(
-            trackerName = o.getJSONObject("tracker").optString("name"),
-            month = o.getString("month"),
-            totalsMinutes = Mood.entries.associateWith { totals.optInt(it.key, 0) },
-            loggedMinutes = o.optInt("loggedMinutes"),
-            unloggedMinutes = o.optInt("unloggedMinutes"),
-            tagCounts = tags.keys().asSequence().associateWith { tags.optInt(it) },
-            tagMinutes = tagMins.keys().asSequence().associateWith { tagMins.optInt(it) },
-            days = (0 until days.length()).map { i ->
-                val d = days.getJSONObject(i)
-                val pm = d.optJSONObject("perMoodMinutes") ?: JSONObject()
-                DayStat(
-                    date = d.getString("date"),
-                    perMood = Mood.entries.associateWith { pm.optInt(it.key, 0) }.filterValues { it > 0 },
-                    loggedMinutes = d.optInt("loggedMinutes"),
-                    checkins = d.optInt("checkins"),
-                    dominant = Mood.of(d.optString("dominant")),
-                )
-            },
-            current = parseLatest(o.optJSONObject("current")),
-        )
-    }
 
     /**
      * Check-ins in [from, to), plus the last one before [from] (the mood already in effect when the range starts).
@@ -297,7 +246,6 @@ fun JSONArray?.toStringList(): List<String> =
 
 /** "giddy,cramps" -> "giddy · cramps" */
 fun tagsText(csvOrList: List<String>): String = csvOrList.filter { it.isNotBlank() }.joinToString(" · ") { tagLabel(it) }
-fun tagsText(csv: String): String = tagsText(csv.split(','))
 /** Sub-moods only (how she feels), without body symptoms. */
 fun moodTagsText(tags: List<String>): String = tagsText(tags.filter { it.isNotBlank() && it !in BODY_KEYS })
 /** Body symptoms only. */

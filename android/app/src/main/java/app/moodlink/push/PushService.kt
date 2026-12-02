@@ -18,7 +18,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 /**
- * Receives "mood changed" data messages for observers and redraws the observer widget.
+ * FCM data messages: "mood" (observers: the tracker's new mood, redraws the observer widget) and
+ * "nudge" (trackers: an observer asked for a mood update, shown as a notification).
  * Inert until Firebase is connected (google-services.json + plugin, see README).
  */
 class PushService : FirebaseMessagingService() {
@@ -33,7 +34,7 @@ class PushService : FirebaseMessagingService() {
     override fun onMessageReceived(msg: RemoteMessage) {
         val d = msg.data
         if (d["type"] == "nudge") {
-            MoodNotifier.showNudge(this, d["fromName"].orEmpty(), d["kind"].orEmpty())
+            MoodNotifier.showNudge(this, d["fromName"].orEmpty())
             return
         }
         if (d["type"] != "mood") return

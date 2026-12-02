@@ -1,13 +1,13 @@
 # Moodlink
 
 One person **tracks** their mood from a home-screen widget. People they invite **observe** it: they see the
-current mood on their own widget, can send a gentle nudge, and get monthly patterns (time in each mood, week by
-week, and a color-banded calendar).
+current mood on their own widget, can ask for a mood update, and get monthly patterns (time in each mood, sub-mood
+and body symptom, as timelines, weekly donuts and a calendar).
 
 ```
 Tracker phone ──(log mood)──► PocketBase (homelab) ──► push helper ──► FCM ──► Observer phone(s) → widget redraw
                                    ▲
-Observer app ──(stats, nudges)─────┘          via Cloudflare Tunnel (HTTPS, no open ports)
+Observer app ──(stats, reminders)──┘          via Cloudflare Tunnel (HTTPS, no open ports)
 ```
 
 ## Moods
@@ -26,17 +26,25 @@ Six color moods, one tap to set. There are **no scores**, because moods aren't o
 **Body** tags, separate from mood: nausea, cramping, bloating, headaches, horny. A "+ custom" chip at the end of
 the Body row opens a free-text note.
 
-On the widget, tapping a tile logs the mood right away. Tapping the mood that's already set (or the widget's border)
-just opens the app. The tile lights up while it saves, then the widget shows
-"<Mood> logged" with an **Add a secondary mood?** button (opens the app on that mood to add sub-moods/body tags to
-the same entry) and **Dismiss** below it. The prompt clears itself after 30 minutes or when the app is opened. Behind the tiles the widget runs the same
-rising wave bands as the app, in the current mood's color: a short loop of pre-rendered frames crossfaded by a
-`ViewFlipper` (widgets can't animate otherwise), which only runs while the home screen is showing.
+On the widget, tapping a tile logs the mood right away. A card in that mood's color comes up at once with a moving
+bar while it saves, then reads "<Mood> logged" with an **Add a secondary mood?** button (opens the app on that mood
+to add sub-moods/body tags to the same entry) and **Dismiss** below it. If the save fails it says so and a tap
+retries. The card clears itself after 30 minutes or when the app is opened. Tapping the mood that's already set (or
+the widget's border) just opens the app.
 
 In the app, every open starts empty: nothing is selected and no sub-moods, body tags or note are kept from last time.
 The tiles, tags and note are a draft until you press **Submit**, and each Submit logs a new entry. The button then
 reads "Submitted" until something changes. Until a mood is picked the background is the last-24-hour average color;
 picking one blends it to that mood over a second. The screen fades in top to bottom on open.
+
+## Look
+
+Both roles share one design. The background is soft bands of color rising up the screen: the selected mood's
+color, or the last-24-hour average until something is picked (for an observer, the tracker's current mood).
+Buttons, links and chips use that 24-hour average, darkened when it's too light to read, or charcoal before anything
+is logged. Tiles, panels and buttons are flat rounded shapes with a soft 2dp shadow, and the selected mood tile has
+a darker edge that slowly breathes. The observer screen shows the tracker's mood on a white card with a mood-colored
+strip, a tinted **Reminder** panel, and a **Stats** button.
 
 To change the set, edit these together: a new migration in `server/pocketbase/pb_migrations/` (allowed values),
 `MOODS` in `server/pocketbase/pb_hooks/utils.js`, and `android/.../Mood.kt`.
@@ -59,8 +67,13 @@ only refreshes the home-screen widget. Reminders arrive only once Firebase is co
 ## Widgets
 
 Each role gets one widget, and the phone's widget picker only offers the one for your role: trackers get the
-six-tile mood widget, observers get the widget showing the tracker's current mood. Before you pick a role, or after
-logging out, neither is offered.
+six-tile mood widget, observers get the widget showing the tracker's current mood (a mood-colored card with sub-moods,
+body tags, note and time, and a **Send a reminder** button). Before you pick a role, or after logging out, neither is
+offered.
+
+Both widgets have the app's rising wave bands behind them, in the current mood's color. Widgets can't animate on
+their own, so this is a short seamless loop of small pre-rendered frames (`widget/WidgetWaves.kt`) crossfaded by a
+`ViewFlipper`, which only runs while the home screen is showing.
 
 ## How the stats work
 
@@ -97,7 +110,7 @@ server/
   pocketbase/
     Dockerfile              downloads PocketBase (amd64/arm64)
     pb_migrations/          collections, API rules, email-code login, SMTP from env
-    pb_hooks/main.pb.js     routes: stats, watching, invite, redeem, device, remove observer; push-on-create
+    pb_hooks/main.pb.js     routes: stats, watching, invite, redeem, nudge, device, remove observer; push-on-create
     pb_hooks/utils.js       stats math + push call
   push-helper/              Node + firebase-admin; DRY RUN until a key is provided
 android/                    Kotlin, Compose, Glance widgets (tracker 2x3, observer 2x2)
@@ -163,7 +176,7 @@ Firebase project:
 5. Rebuild and reinstall the app on both phones, and open it once on each so it registers for pushes.
 
 ## Known gaps / next steps
-- Check-ins made from the widget while offline are dropped (there's a TODO to queue them with WorkManager).
+- Check-ins from the widget while offline aren't queued: the widget says "Couldn't save" and a tap retries.
 - An observer widget follows one tracker (the first, or the last one added).
 - No year view yet. The `/api/mood/stats` route works per month, and a GitHub-style 12-month strip would loop over months.
 - Daylight-saving changes inside a month shift day boundaries by an hour (fixed offset per tracker).

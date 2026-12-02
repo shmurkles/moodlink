@@ -91,18 +91,13 @@ object MoodNotifier {
         }
     }
 
-    /** Nudge text, shared by the observer's buttons and the tracker's notification. */
-
-    /** Tracker side: an observer sent a nudge. Tapping opens the app to set a mood. */
-    fun showNudge(context: Context, fromName: String, kind: String) {
+    /** Tracker side: an observer sent a reminder. Tapping opens the app to set a mood. */
+    fun showNudge(context: Context, fromName: String) {
         if (!canNotify(context)) return
         ensureChannels(context)
         val who = fromName.ifBlank { "Someone" }
-        val (title, text) = when (kind) {
-            "checkin" -> "$who is checking in" to "How are you doing? Tap to share your mood."
-            "update" -> "$who would love a mood update" to "Tap to set how you're feeling."
-            else -> "$who is thinking of you 💛" to "Tap to share how you're feeling, if you want."
-        }
+        val title = "$who would love a mood update"
+        val text = "Tap to set how you're feeling."
         NotificationManagerCompat.from(context).notify(ID_NUDGE, NotificationCompat.Builder(context, CH_NUDGE)
             .setSmallIcon(R.drawable.ic_stat_mood)
             .setContentTitle(title)
@@ -123,8 +118,8 @@ object MoodNotifier {
         nm.createNotificationChannel(NotificationChannel(CH_REMIND, "Check-in reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Nudge when your mood hasn't been updated in 4 hours"
         })
-        nm.createNotificationChannel(NotificationChannel(CH_NUDGE, "Nudges from observers", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "When someone checking in on you sends a nudge"
+        nm.createNotificationChannel(NotificationChannel(CH_NUDGE, "Reminders from observers", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "When someone you share with asks for a mood update"
         })
     }
 

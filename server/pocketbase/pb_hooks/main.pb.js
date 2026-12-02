@@ -128,14 +128,14 @@ routerAdd("POST", "/api/mood/device", (e) => {
 }, $apis.requireAuth("users"));
 
 // ---------------------------------------------------------------------------
-// POST /api/mood/nudge { tracker, kind } -> observer sends the tracker a gentle push
-//   kind: "thinking" (thinking of you) | "checkin" (how are you?) | "update" (mood update?)
+// POST /api/mood/nudge { tracker, kind } -> observer asks the tracker for a mood update (push)
+//   kind: "update" (the only one; optional)
 //   Max one nudge per observer->tracker per minute.
 // ---------------------------------------------------------------------------
 routerAdd("POST", "/api/mood/nudge", (e) => {
   const u = require(`${__hooks}/utils.js`);
   const body = e.requestInfo().body;
-  const kind = String(body.kind || "thinking");
+  const kind = String(body.kind || "update");
   if (u.NUDGE_KINDS.indexOf(kind) < 0) throw new BadRequestError("unknown nudge kind");
 
   let tracker;

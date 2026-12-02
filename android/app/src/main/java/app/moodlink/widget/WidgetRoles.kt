@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 
 /**
  * Only the widget that fits your role shows up in the home-screen widget picker:
- * trackers get the mood-tile widget, observers get the "how is she" widget, and
+ * trackers get the mood-tile widget, observers get the current-mood widget, and
  * nobody gets either before choosing (or after logging out).
  */
 object WidgetRoles {

@@ -49,7 +49,7 @@
                 android:resource="@xml/observer_widget_info" />
         </receiver>
 
-        <!-- Keeps the "current mood" notification alive: re-post on swipe, restore after reboot/update -->
+        <!-- Restarts the stale-mood reminder check after a reboot or app update -->
         <receiver
             android:name=".notify.NotifReceiver"
             android:exported="false">
