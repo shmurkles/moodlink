@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -236,6 +237,7 @@ fun MoodGrid(selected: Mood?, selectedSince: String = "", onPick: (Mood) -> Unit
                     val isSel = m == selected
                     Box(
                         Modifier.weight(1f).height(76.dp)
+                            .shadow(2.dp, RoundedCornerShape(18.dp))
                             .clip(RoundedCornerShape(18.dp))
                             .background(if (isSel) m.color else lerp(Color.White, m.color, 0.22f))
                             // selected tile: the stroke is darkest at the edge and fades into the fill toward the middle
@@ -413,7 +415,7 @@ private fun TrackerHome(s: Session, api: Api, amend: MutableState<String?>, onSt
                     // body controls take the mood's color too (darkened so the text stays readable)
                     val ink = if (m.color.luminance() > 0.35f) lerp(m.color, Color.Black, 0.45f) else m.color
                     Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(lerp(Color.White, m.color, 0.10f)).padding(14.dp),
+                        Modifier.fillMaxWidth().shadow(2.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(lerp(Color.White, m.color, 0.10f)).padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text("More specific? (optional)", fontWeight = FontWeight.Medium)
@@ -451,6 +453,7 @@ private fun TrackerHome(s: Session, api: Api, amend: MutableState<String?>, onSt
             Button(
                 onClick = { submit() },
                 enabled = dirty && !saving,
+                elevation = ButtonDefaults.buttonElevation(2.dp, 2.dp, 2.dp, 2.dp, 0.dp),
                 modifier = Modifier.reveal(3).fillMaxWidth().height(54.dp)
                     .then(if (live) Modifier.clip(pill).drawBehind {
                         drawRect(c)
@@ -483,9 +486,10 @@ private fun TrackerHome(s: Session, api: Api, amend: MutableState<String?>, onSt
 
             // these follow the app theme, i.e. the 24h day color
             HorizontalDivider(Modifier.reveal(4))
-            Button(onClick = onStats, modifier = Modifier.reveal(4).fillMaxWidth()) { Text("My stats") }
+            Button(onClick = onStats, elevation = ButtonDefaults.buttonElevation(2.dp), modifier = Modifier.reveal(4).fillMaxWidth()) { Text("My stats") }
             val waitS = ((inviteReadyAt - nowMs + 999) / 1000).coerceAtLeast(0)
             Button(modifier = Modifier.reveal(5).fillMaxWidth(),
+                elevation = ButtonDefaults.buttonElevation(2.dp, 2.dp, 2.dp, 2.dp, 2.dp),
                 enabled = waitS == 0L,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.White, contentColor = MaterialTheme.colorScheme.primary,
@@ -584,7 +588,7 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
             val m = w.latest?.mood
             // white card; the strip is her current mood. Accents around it use her 24h day color (the theme).
             Row(
-                Modifier.reveal(2).fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(18.dp))
+                Modifier.reveal(2).fillMaxWidth().height(IntrinsicSize.Min).shadow(2.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp))
                     .background(Color.White).clickable { onStats(w.id) },
             ) {
                 Box(Modifier.width(14.dp).fillMaxHeight().background(m?.color ?: Color(0xFFE0E0E0)))
@@ -605,7 +609,7 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
             }
             // Reminder: sends her phone a push asking her to update her mood (one per minute at most).
             Column(
-                Modifier.reveal(3).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                Modifier.reveal(3).fillMaxWidth().shadow(2.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
                     .background(lerp(Color.White, m?.color ?: Color(0xFFBDBDBD), 0.10f)).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -619,12 +623,13 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
                             nudgeStatus = nudgeStatus + (w.id to result)
                         }
                     },
+                    elevation = ButtonDefaults.buttonElevation(2.dp),
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                 ) { Text("Send a reminder", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
                 nudgeStatus[w.id]?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
             }
             HorizontalDivider(Modifier.reveal(4))
-            Button(onClick = { onStats(w.id) }, modifier = Modifier.reveal(4).fillMaxWidth()) { Text("Stats") }
+            Button(onClick = { onStats(w.id) }, elevation = ButtonDefaults.buttonElevation(2.dp), modifier = Modifier.reveal(4).fillMaxWidth()) { Text("Stats") }
         }
 
         // An observer follows one person: the code box only shows until they've connected.
