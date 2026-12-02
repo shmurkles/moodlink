@@ -470,8 +470,13 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
                     Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(w.name, fontSize = 14.sp, color = Color.Gray)
                         Text(m?.label ?: "No check-ins yet", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                        val tagLine = tagsText(w.latest?.tags.orEmpty())
-                        if (tagLine.isNotEmpty()) Text(tagLine)
+                        // how she feels, then body symptoms on their own grey pill
+                        val feel = moodTagsText(w.latest?.tags.orEmpty())
+                        if (feel.isNotEmpty()) Text(feel)
+                        val body = bodyTagsText(w.latest?.tags.orEmpty())
+                        if (body.isNotEmpty()) Text("body: $body", Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFEEEEEE)).padding(horizontal = 8.dp, vertical = 2.dp),
+                            fontSize = 13.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = Color(0xFF555555))
                         val note = w.latest?.note.orEmpty()
                         if (note.isNotBlank()) Text("\"$note\"", fontSize = 13.sp)
                         if (m != null) Text("since ${relativeTime(w.latest?.at.orEmpty())}", fontSize = 12.sp, color = Color.Gray)

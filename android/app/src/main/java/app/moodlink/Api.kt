@@ -288,6 +288,10 @@ fun JSONArray?.toStringList(): List<String> =
 /** "giddy,cramps" -> "giddy · cramps" */
 fun tagsText(csvOrList: List<String>): String = csvOrList.filter { it.isNotBlank() }.joinToString(" · ") { tagLabel(it) }
 fun tagsText(csv: String): String = tagsText(csv.split(','))
+/** Sub-moods only (how she feels), without body symptoms. */
+fun moodTagsText(tags: List<String>): String = tagsText(tags.filter { it.isNotBlank() && it !in BODY_KEYS })
+/** Body symptoms only. */
+fun bodyTagsText(tags: List<String>): String = tagsText(tags.filter { it in BODY_KEYS })
 
 /** "2026-12-01 14:03:00.000Z" or ISO -> "3h ago" */
 fun relativeTime(pbOrIso: String): String {
