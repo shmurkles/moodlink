@@ -12,6 +12,16 @@ onRecordAfterCreateSuccess((e) => {
   }
 }, "mood_entries");
 
+// Tags/note added after the mood tap -> observers get the update too.
+onRecordAfterUpdateSuccess((e) => {
+  e.next();
+  try {
+    require(`${__hooks}/utils.js`).notifyObservers(e.app, e.record);
+  } catch (err) {
+    e.app.logger().warn("notifyObservers (update) error", "error", String(err));
+  }
+}, "mood_entries");
+
 // ---------------------------------------------------------------------------
 // GET /api/mood/stats/{tracker}?month=YYYY-MM
 // Monthly time-in-mood totals + per-day heatmap data. Tracker or their observers only.
@@ -104,6 +114,39 @@ routerAdd("POST", "/api/mood/device", (e) => {
   rec.set("user", e.auth.id);
   $app.save(rec);
   return e.json(200, { ok: true });
+}, $apis.requireAuth("users"));
+
+// ---------------------------------------------------------------------------
+// POST /api/mood/nudge { tracker, kind } -> observer sends the tracker a gentle push
+//   kind: "thinking" (thinking of you) | "checkin" (how are you?) | "update" (mood update?)
+//   Max one nudge per observer->tracker per minute.
+// ---------------------------------------------------------------------------
+routerAdd("POST", "/api/mood/nudge", (e) => {
+  const u = require(`${__hooks}/utils.js`);
+  const body = e.requestInfo().body;
+  const kind = String(body.kind || "thinking");
+  if (u.NUDGE_KINDS.indexOf(kind) < 0) throw new BadRequestError("unknown nudge kind");
+
+  let tracker;
+  try {
+    tracker = $app.findRecordById("users", String(body.tracker || ""));
+  } catch (_) {
+    throw new NotFoundError("tracker not found");
+  }
+  if (tracker.id === e.auth.id || !u.canView(e.auth, tracker)) throw new ForbiddenError("not one of your trackers");
+
+  const key = "nudge:" + e.auth.id + ":" + tracker.id;
+  const last = $app.store().get(key);
+  if (last && Date.now() - last < 60 * 1000) throw new ApiError(429, "You just sent one. Give it a minute.");
+  $app.store().set(key, Date.now());
+
+  const devices = u.pushToUsers($app, [tracker.id], {
+    type: "nudge",
+    kind: kind,
+    from: e.auth.id,
+    fromName: u.displayName(e.auth),
+  });
+  return e.json(200, { ok: true, devices: devices });
 }, $apis.requireAuth("users"));
 
 // ---------------------------------------------------------------------------

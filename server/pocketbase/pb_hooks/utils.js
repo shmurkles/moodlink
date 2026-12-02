@@ -1,24 +1,12 @@
 // Shared logic for pb_hooks. PocketBase runs each hook handler in an isolated
 // context, so handlers must `require()` this file instead of using top-level code.
 
-// Valence per mood: +2 great ... -2 rough. Keep in sync with the migration + Android Mood enum.
-const MOODS = {
-  joyful: 2,
-  content: 1,
-  calm: 1,
-  tired: 0,
-  meh: 0,
-  anxious: -1,
-  frustrated: -1,
-  sad: -2,
-  overwhelmed: -2,
-};
+// Six color moods, no scores. Keep in sync with the migration + Android Mood.kt.
+const MOODS = ["bright", "calm", "low", "anxious", "irritable", "drained"];
 
 // A mood stays in effect until the tracker changes it. Time is only "unlogged"
 // before their very first check-in. (The app nudges them after 4h without an update.)
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Time-weighted day score at or below this is a "bad day".
-const BAD_DAY_SCORE = -0.75;
 
 function toArr(goSlice) {
   const out = [];
@@ -36,6 +24,10 @@ function pbDate(msValue) {
   return new Date(msValue).toISOString().replace("T", " ");
 }
 
+function tagsOf(record) {
+  return toArr(record.getStringSlice("tags"));
+}
+
 function canView(auth, tracker) {
   if (!auth) return false;
   if (auth.id === tracker.id) return true;
@@ -51,13 +43,14 @@ function latestEntry(app, trackerId) {
   const rows = app.findRecordsByFilter("mood_entries", "user = {:u}", "-created", 1, 0, { u: trackerId });
   if (!rows || rows.length === 0) return null;
   const r = rows[0];
-  return { mood: r.getString("mood"), note: r.getString("note"), at: pbDate(ms(r, "created")) };
+  return { id: r.id, mood: r.getString("mood"), tags: tagsOf(r), note: r.getString("note"), at: pbDate(ms(r, "created")) };
 }
 
 /**
  * Monthly stats for one tracker.
- *  - totals:  minutes spent in each mood (pie/donut chart)
- *  - days:    per-day time-weighted score + check-in count (calendar heatmap)
+ *  - totalsMinutes: minutes in each color mood (month donut)
+ *  - days[]:        minutes per mood for each day (calendar color bands; the app groups weeks itself)
+ *  - tagCounts:     how often each tag was used on check-ins this month
  */
 function computeStats(app, tracker, monthStr, nowMs) {
   const tz = tracker.getInt("tz_offset"); // minutes east of UTC
@@ -73,36 +66,30 @@ function computeStats(app, tracker, monthStr, nowMs) {
 
   // The mood in effect when the month started (however old) carries over into it.
   const before = toArr(app.findRecordsByFilter(
-    "mood_entries",
-    "user = {:u} && created < {:from}",
-    "-created",
-    1,
-    0,
+    "mood_entries", "user = {:u} && created < {:from}", "-created", 1, 0,
     { u: tracker.id, from: pbDate(monthStart) },
   ));
   const inMonth = toArr(app.findRecordsByFilter(
-    "mood_entries",
-    "user = {:u} && created >= {:from} && created < {:to}",
-    "created",
-    10000,
-    0,
+    "mood_entries", "user = {:u} && created >= {:from} && created < {:to}", "created", 10000, 0,
     { u: tracker.id, from: pbDate(monthStart), to: pbDate(monthEnd) },
   ));
   const entries = before.concat(inMonth);
 
   const totals = {};
-  Object.keys(MOODS).forEach((k) => (totals[k] = 0));
+  MOODS.forEach((k) => (totals[k] = 0));
+  const tagCounts = {};
   const days = [];
-  for (let i = 0; i < nDays; i++) days.push({ weighted: 0, logged: 0, checkins: 0, perMood: {} });
+  for (let i = 0; i < nDays; i++) days.push({ logged: 0, checkins: 0, perMood: {} });
 
   for (let i = 0; i < entries.length; i++) {
     const mood = entries[i].getString("mood");
-    if (!(mood in MOODS)) continue;
+    if (MOODS.indexOf(mood) < 0) continue;
     const start = ms(entries[i], "created");
     const next = i + 1 < entries.length ? ms(entries[i + 1], "created") : nowMs;
 
     if (start >= monthStart && start < monthEnd) {
       days[Math.floor((start - monthStart) / DAY_MS)].checkins++;
+      tagsOf(entries[i]).forEach((t) => (tagCounts[t] = (tagCounts[t] || 0) + 1));
     }
 
     let s = Math.max(start, monthStart);
@@ -111,11 +98,9 @@ function computeStats(app, tracker, monthStr, nowMs) {
       const idx = Math.floor((s - monthStart) / DAY_MS);
       const segEnd = Math.min(e, monthStart + (idx + 1) * DAY_MS);
       const dur = segEnd - s;
-      const d = days[idx];
       totals[mood] += dur;
-      d.logged += dur;
-      d.weighted += dur * MOODS[mood];
-      d.perMood[mood] = (d.perMood[mood] || 0) + dur;
+      days[idx].logged += dur;
+      days[idx].perMood[mood] = (days[idx].perMood[mood] || 0) + dur;
       s = segEnd;
     }
   }
@@ -123,27 +108,24 @@ function computeStats(app, tracker, monthStr, nowMs) {
   const toMin = (v) => Math.round(v / 60000);
   let loggedTotal = 0;
   const totalsMin = {};
-  Object.keys(totals).forEach((k) => {
+  MOODS.forEach((k) => {
     totalsMin[k] = toMin(totals[k]);
     loggedTotal += totals[k];
   });
 
-  let badDays = 0;
   const outDays = days.map((d, i) => {
     let dominant = null;
     let best = 0;
+    const perMoodMin = {};
     Object.keys(d.perMood).forEach((k) => {
+      perMoodMin[k] = toMin(d.perMood[k]);
       if (d.perMood[k] > best) { best = d.perMood[k]; dominant = k; }
     });
-    const score = d.logged > 0 ? Math.round((d.weighted / d.logged) * 100) / 100 : null;
-    const bad = score !== null && score <= BAD_DAY_SCORE;
-    if (bad) badDays++;
     return {
       date: y + "-" + String(m).padStart(2, "0") + "-" + String(i + 1).padStart(2, "0"),
-      score: score,
-      bad: bad,
-      checkins: d.checkins,
+      perMoodMinutes: perMoodMin,
       loggedMinutes: toMin(d.logged),
+      checkins: d.checkins,
       dominant: dominant,
     };
   });
@@ -155,25 +137,28 @@ function computeStats(app, tracker, monthStr, nowMs) {
     totalsMinutes: totalsMin,
     loggedMinutes: toMin(loggedTotal),
     unloggedMinutes: toMin(Math.max(0, elapsed - loggedTotal)),
-    badDays: badDays,
-    badDayThreshold: BAD_DAY_SCORE,
+    tagCounts: tagCounts,
     days: outDays,
     current: latestEntry(app, tracker.id),
   };
 }
 
-/** Called after a mood entry is created: push to every observer's devices via the push helper. */
-function notifyObservers(app, entry) {
-  const tracker = app.findRecordById("users", entry.getString("user"));
-  const observers = toArr(tracker.getStringSlice("observers"));
-  if (observers.length === 0) return;
+function displayName(user) {
+  return user.getString("name") || user.getString("email");
+}
 
+/** Send a data push to every registered device of the given users. Returns number of devices targeted. */
+function pushToUsers(app, userIds, data) {
   const tokens = [];
-  observers.forEach((oid) => {
-    const devs = app.findRecordsByFilter("devices", "user = {:u}", "", 20, 0, { u: oid });
+  userIds.forEach((uid) => {
+    const devs = app.findRecordsByFilter("devices", "user = {:u}", "", 20, 0, { u: uid });
     devs.forEach((d) => tokens.push(d.getString("token")));
   });
-  if (tokens.length === 0) return;
+  if (tokens.length === 0) return 0;
+
+  // FCM data values must be strings
+  const strData = {};
+  Object.keys(data).forEach((k) => (strData[k] = String(data[k] == null ? "" : data[k])));
 
   const res = $http.send({
     url: $os.getenv("PUSH_HELPER_URL") || "http://push:8080/notify",
@@ -182,30 +167,41 @@ function notifyObservers(app, entry) {
       "content-type": "application/json",
       "x-push-secret": $os.getenv("PUSH_HELPER_SECRET") || "",
     },
-    body: JSON.stringify({
-      tokens: tokens,
-      // FCM data values must be strings
-      data: {
-        type: "mood",
-        tracker: tracker.id,
-        trackerName: tracker.getString("name") || tracker.getString("email"),
-        mood: entry.getString("mood"),
-        note: entry.getString("note"),
-        at: pbDate(ms(entry, "created")),
-      },
-    }),
+    body: JSON.stringify({ tokens: tokens, data: strData }),
     timeout: 10,
   });
 
   if (res.statusCode !== 200) {
     app.logger().warn("push helper failed", "status", res.statusCode);
-    return;
+    return tokens.length;
   }
   // Clean up tokens FCM says are dead.
   const invalid = (res.json && res.json.invalid) || [];
   invalid.forEach((t) => {
     try { app.delete(app.findFirstRecordByFilter("devices", "token = {:t}", { t: t })); } catch (_) {}
   });
+  return tokens.length;
 }
 
-module.exports = { MOODS, toArr, pbDate, canView, currentMonth, latestEntry, computeStats, notifyObservers };
+/** Called after a mood entry is created/edited: push to every observer's devices. */
+function notifyObservers(app, entry) {
+  const tracker = app.findRecordById("users", entry.getString("user"));
+  const observers = toArr(tracker.getStringSlice("observers"));
+  if (observers.length === 0) return;
+  pushToUsers(app, observers, {
+    type: "mood",
+    tracker: tracker.id,
+    trackerName: displayName(tracker),
+    mood: entry.getString("mood"),
+    tags: tagsOf(entry).join(","),
+    note: entry.getString("note"),
+    at: pbDate(ms(entry, "created")),
+  });
+}
+
+const NUDGE_KINDS = ["thinking", "checkin", "update"];
+
+module.exports = {
+  MOODS, NUDGE_KINDS, toArr, pbDate, canView, currentMonth, latestEntry, computeStats,
+  displayName, pushToUsers, notifyObservers,
+};

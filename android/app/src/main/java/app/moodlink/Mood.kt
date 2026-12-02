@@ -2,24 +2,59 @@ package app.moodlink
 
 import androidx.compose.ui.graphics.Color
 
+data class Tag(val key: String, val label: String)
+
 /**
- * Nine moods: a 3x3 grid, detailed enough to be useful, few enough to tap in a second.
- * Rows go from good to rough. Keep keys/valence in sync with server pb_hooks/utils.js.
+ * Six color moods: one tap to set. No scores; moods aren't on a scale.
+ * Each has optional sub-mood tags for nuance. Keep keys in sync with the server
+ * migration (1764720000_color_moods_and_tags.js) and pb_hooks/utils.js.
  */
-enum class Mood(val key: String, val emoji: String, val label: String, val valence: Int, val color: Color) {
-    JOYFUL("joyful", "😄", "Joyful", 2, Color(0xFFF4C430)),
-    CONTENT("content", "🙂", "Content", 1, Color(0xFF7CB342)),
-    CALM("calm", "😌", "Calm", 1, Color(0xFF4FC3F7)),
-
-    TIRED("tired", "😴", "Tired", 0, Color(0xFF9575CD)),
-    MEH("meh", "😐", "Meh", 0, Color(0xFF90A4AE)),
-    ANXIOUS("anxious", "😟", "Anxious", -1, Color(0xFFFFA726)),
-
-    FRUSTRATED("frustrated", "😤", "Frustrated", -1, Color(0xFFFF7043)),
-    SAD("sad", "😢", "Sad", -2, Color(0xFF5C6BC0)),
-    OVERWHELMED("overwhelmed", "😩", "Overwhelmed", -2, Color(0xFFE53935));
+enum class Mood(val key: String, val label: String, val color: Color, val tags: List<Tag>) {
+    BRIGHT("bright", "Bright", Color(0xFFFFB300), listOf(
+        Tag("giddy", "giddy"), Tag("flirty", "flirty"), Tag("affectionate", "affectionate"),
+        Tag("horny", "horny"), Tag("playful", "playful"), Tag("confident", "confident"),
+        Tag("energized", "energized"),
+    )),
+    CALM("calm", "Calm", Color(0xFF43A047), listOf(
+        Tag("content", "content"), Tag("relaxed", "relaxed"), Tag("cozy", "cozy"),
+        Tag("focused", "focused"), Tag("grounded", "grounded"),
+    )),
+    LOW("low", "Low", Color(0xFF1E88E5), listOf(
+        Tag("sad", "sad"), Tag("lonely", "lonely"), Tag("longing", "longing"), Tag("tearful", "tearful"),
+        Tag("hopeless", "hopeless"), Tag("unmotivated", "unmotivated"), Tag("numb", "flat / numb"),
+    )),
+    ANXIOUS("anxious", "Anxious", Color(0xFF8E24AA), listOf(
+        Tag("on_edge", "on edge"), Tag("overwhelmed", "overwhelmed"), Tag("out_of_control", "out of control"),
+        Tag("insecure", "insecure"), Tag("rejected", "rejection-sensitive"), Tag("panicky", "panicky"),
+    )),
+    IRRITABLE("irritable", "Irritable", Color(0xFFE53935), listOf(
+        Tag("frustrated", "frustrated"), Tag("snappy", "snappy"), Tag("angry", "angry"),
+        Tag("impatient", "impatient"), Tag("touchy", "touchy"), Tag("annoyed", "everyone's annoying"),
+    )),
+    DRAINED("drained", "Drained", Color(0xFF90A4AE), listOf(
+        Tag("tired", "tired"), Tag("foggy", "foggy"), Tag("unfocused", "can't focus"),
+        Tag("sleepy", "sleepy"), Tag("achey", "achey"),
+    ));
 
     companion object {
         fun of(key: String?): Mood? = entries.firstOrNull { it.key == key }
     }
 }
+
+/** Physical symptoms, separate from mood. */
+val BODY_TAGS = listOf(
+    Tag("cramps", "cramps"), Tag("bloating", "bloating"), Tag("breast_tender", "tender breasts"),
+    Tag("headache", "headache"), Tag("cravings", "cravings"), Tag("poor_sleep", "poor sleep"),
+    Tag("low_libido", "low libido"),
+)
+
+private val ALL_TAGS: Map<String, Tag> =
+    (Mood.entries.flatMap { it.tags } + BODY_TAGS).associateBy { it.key }
+
+fun tagLabel(key: String): String = ALL_TAGS[key]?.label ?: key.replace('_', ' ')
+
+/** Which mood a tag belongs to (null for body tags). */
+fun moodOfTag(key: String): Mood? = Mood.entries.firstOrNull { m -> m.tags.any { it.key == key } }
+
+/** Readable text on top of a mood color. */
+fun Mood.onColor(): Color = if (this == Mood.BRIGHT || this == Mood.DRAINED) Color(0xFF1F1F1F) else Color.White

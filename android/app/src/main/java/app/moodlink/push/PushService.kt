@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.glance.appwidget.updateAll
 import app.moodlink.Api
 import app.moodlink.Session
+import app.moodlink.notify.MoodNotifier
 import app.moodlink.widget.ObserverWidget
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
@@ -31,12 +32,17 @@ class PushService : FirebaseMessagingService() {
 
     override fun onMessageReceived(msg: RemoteMessage) {
         val d = msg.data
+        if (d["type"] == "nudge") {
+            MoodNotifier.showNudge(this, d["fromName"].orEmpty(), d["kind"].orEmpty())
+            return
+        }
         if (d["type"] != "mood") return
         val s = Session(this)
         if (s.watchId.isEmpty() || s.watchId == d["tracker"]) {
             s.watchId = d["tracker"].orEmpty()
             s.watchName = d["trackerName"].orEmpty()
             s.watchMood = d["mood"].orEmpty()
+            s.watchTags = d["tags"].orEmpty()
             s.watchNote = d["note"].orEmpty()
             s.watchAt = d["at"].orEmpty()
         }

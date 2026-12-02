@@ -1,28 +1,42 @@
 # Moodlink
 
 One person **tracks** their mood from a home-screen widget. People they invite **observe** it: they see the
-current mood on their own widget and get monthly patterns (a time-in-mood donut chart and a calendar heatmap that
-flags bad days).
+current mood on their own widget, can send a gentle nudge, and get monthly patterns (time in each mood, week by
+week, and a color-banded calendar).
 
 ```
 Tracker phone ──(log mood)──► PocketBase (homelab) ──► push helper ──► FCM ──► Observer phone(s) → widget redraw
                                    ▲
-Observer app ──(stats, current)────┘          via Cloudflare Tunnel (HTTPS, no open ports)
+Observer app ──(stats, nudges)─────┘          via Cloudflare Tunnel (HTTPS, no open ports)
 ```
 
 ## Moods
 
-Nine moods in a 3×3 grid, from good to rough. Each has a valence score used for the day heatmap:
+Six color moods, one tap to set. There are **no scores**, because moods aren't on a scale.
 
-| | | |
+| Mood | Color | Optional sub-mood tags |
 |---|---|---|
-| 😄 Joyful +2 | 🙂 Content +1 | 😌 Calm +1 |
-| 😴 Tired 0 | 😐 Meh 0 | 😟 Anxious −1 |
-| 😤 Frustrated −1 | 😢 Sad −2 | 😩 Overwhelmed −2 |
+| Bright | `#FFB300` amber | giddy, flirty, affectionate, horny, playful, confident, energized |
+| Calm | `#43A047` green | content, relaxed, cozy, focused, grounded |
+| Low | `#1E88E5` blue | sad, lonely, longing, tearful, hopeless, unmotivated, flat / numb |
+| Anxious | `#8E24AA` purple | on edge, overwhelmed, out of control, insecure, rejection-sensitive, panicky |
+| Irritable | `#E53935` red | frustrated, snappy, angry, impatient, touchy, everyone's annoying |
+| Drained | `#90A4AE` blue-grey | tired, foggy, can't focus, sleepy, achey |
 
-There's an optional note (up to 280 characters). To change the set, edit all three places together:
-`server/pocketbase/pb_migrations/*` (allowed values), `server/pocketbase/pb_hooks/utils.js` (valence), and
-`android/.../Mood.kt`.
+**Body** tags, separate from mood: cramps, bloating, tender breasts, headache, cravings, poor sleep, low libido.
+
+Tapping a tile logs the mood right away (from the widget too). In the app, a panel under the grid offers that mood's
+tags, body tags and a note. Every tap saves, and there's no extra screen. The mood and time of an entry can't be edited
+afterwards, only its tags and note.
+
+To change the set, edit these together: a new migration in `server/pocketbase/pb_migrations/` (allowed values),
+`MOODS` in `server/pocketbase/pb_hooks/utils.js`, and `android/.../Mood.kt`.
+
+## Nudges
+
+Observers can send one of three nudges: "💛 Thinking of you", "How are you doing?" or "Mood update?". The tracker
+gets a notification that opens the app. It's limited to one per minute per observer, and it only arrives once Firebase
+is connected (see below).
 
 ## How the stats work
 
@@ -32,11 +46,13 @@ There's an optional note (up to 280 characters). To change the set, edit all thr
   Tapping it opens the app. After **4 hours** without an update it changes to a reminder, and one alerting nudge is
   sent, but never between 22:00 and 08:00. Swiping it away just brings it back. Change these with `STALE_MS` and
   `QUIET_START`/`QUIET_END` in `notify/MoodNotifier.kt`.
-- The **donut chart** shows the share of logged time spent in each mood, plus a positive / neutral / difficult split.
-- The **heatmap** colours each day by its time-weighted average valence, from −2 to +2. A day scoring **≤ −0.75 is a
-  bad day** and gets a dark outline (`BAD_DAY_SCORE`). Tap a day to see its main mood and number of check-ins.
-- The stats math has a hand-checked test with a fake month: carry-over from the previous month, partial days, days
-  before the first check-in, future days, and bad-day flags.
+- **Month donut:** share of time in each mood.
+- **Week by week:** one small donut per Monday–Sunday week.
+- **Calendar:** each day is split top to bottom into color bands sized by time in each mood. Tap a day for the
+  breakdown.
+- **Most used details:** how often each tag was picked this month.
+- The stats math has a hand-checked test with a fake month (`node server/tests/stats_test.js`): carry-over from the
+  previous month, partial days, days before the first check-in, future days, and tag counts.
 - Days are grouped in the tracker's timezone (the tracker's phone sends its UTC offset).
 - Only the tracker can create entries. Observers can only read, and only for trackers who invited them. This is
   enforced by PocketBase API rules, not by the app.

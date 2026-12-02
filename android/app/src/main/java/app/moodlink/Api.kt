@@ -19,16 +19,24 @@ class ApiError(val code: Int, message: String) : Exception(message)
 
 // ---- response models -------------------------------------------------------
 
-data class Latest(val mood: Mood?, val note: String, val at: String)
+data class Latest(val mood: Mood?, val tags: List<String>, val note: String, val at: String)
 data class Watched(val id: String, val name: String, val latest: Latest?)
-data class DayStat(val date: String, val score: Double?, val bad: Boolean, val checkins: Int, val dominant: Mood?)
+data class DayStat(
+    val date: String,
+    /** minutes spent in each mood that day (for the color bands) */
+    val perMood: Map<Mood, Int>,
+    val loggedMinutes: Int,
+    val checkins: Int,
+    val dominant: Mood?,
+)
 data class MonthStats(
     val trackerName: String,
     val month: String,
     val totalsMinutes: Map<Mood, Int>,
     val loggedMinutes: Int,
     val unloggedMinutes: Int,
-    val badDays: Int,
+    /** tag key -> number of check-ins it was used on */
+    val tagCounts: Map<String, Int>,
     val days: List<DayStat>,
     val current: Latest?,
 )
@@ -101,11 +109,24 @@ class Api(private val s: Session) {
 
     // ---- tracker -------------------------------------------------------------
 
-    suspend fun logMood(mood: Mood, note: String = "") {
-        call("POST", "/api/collections/mood_entries/records",
-            JSONObject().put("user", s.userId).put("mood", mood.key).put("note", note.take(280)))
+    /** One tap: set the mood. Tags/note can be added afterwards with [updateDetails]. */
+    suspend fun logMood(mood: Mood) {
+        val rec = JSONObject(call("POST", "/api/collections/mood_entries/records",
+            JSONObject().put("user", s.userId).put("mood", mood.key)))
+        s.myEntryId = rec.optString("id")
         s.myMood = mood.key
         s.myMoodAt = Instant.now().toString()
+        s.myTags = ""
+        s.myNote = ""
+    }
+
+    /** Set the tags/note on the current mood entry (mood and time can't be changed). */
+    suspend fun updateDetails(tags: List<String>, note: String) {
+        if (s.myEntryId.isEmpty()) return
+        call("PATCH", "/api/collections/mood_entries/records/${s.myEntryId}",
+            JSONObject().put("tags", JSONArray(tags)).put("note", note.take(280)))
+        s.myTags = tags.joinToString(",")
+        s.myNote = note.take(280)
     }
 
     /** Pull the tracker's latest mood from the server (covers reinstalls / logging from another device). */
@@ -114,8 +135,11 @@ class Api(private val s: Session) {
             "filter" to "user = '${s.userId}'", "sort" to "-created", "perPage" to "1", "skipTotal" to "1",
         )))
         val item = res.optJSONArray("items")?.optJSONObject(0) ?: return
+        s.myEntryId = item.optString("id")
         s.myMood = item.optString("mood")
         s.myMoodAt = item.optString("created")
+        s.myTags = item.optJSONArray("tags").toStringList().joinToString(",")
+        s.myNote = item.optString("note")
     }
 
     suspend fun createInvite(): String =
@@ -136,6 +160,11 @@ class Api(private val s: Session) {
         }
     }
 
+    /** Observer -> tracker gentle push. kind: "thinking" | "checkin" | "update". */
+    suspend fun nudge(trackerId: String, kind: String) {
+        call("POST", "/api/mood/nudge", JSONObject().put("tracker", trackerId).put("kind", kind))
+    }
+
     /** Refresh the cached "who I'm watching" values used by the observer widget. */
     suspend fun refreshWatchCache() {
         val list = watching()
@@ -143,6 +172,7 @@ class Api(private val s: Session) {
         s.watchId = w.id
         s.watchName = w.name
         s.watchMood = w.latest?.mood?.key.orEmpty()
+        s.watchTags = w.latest?.tags.orEmpty().joinToString(",")
         s.watchNote = w.latest?.note.orEmpty()
         s.watchAt = w.latest?.at.orEmpty()
     }
@@ -153,19 +183,21 @@ class Api(private val s: Session) {
         val o = JSONObject(call("GET", "/api/mood/stats/$trackerId", query = mapOf("month" to month.toString())))
         val totals = o.getJSONObject("totalsMinutes")
         val days = o.getJSONArray("days")
+        val tags = o.optJSONObject("tagCounts") ?: JSONObject()
         return MonthStats(
             trackerName = o.getJSONObject("tracker").optString("name"),
             month = o.getString("month"),
             totalsMinutes = Mood.entries.associateWith { totals.optInt(it.key, 0) },
             loggedMinutes = o.optInt("loggedMinutes"),
             unloggedMinutes = o.optInt("unloggedMinutes"),
-            badDays = o.optInt("badDays"),
+            tagCounts = tags.keys().asSequence().associateWith { tags.optInt(it) },
             days = (0 until days.length()).map { i ->
                 val d = days.getJSONObject(i)
+                val pm = d.optJSONObject("perMoodMinutes") ?: JSONObject()
                 DayStat(
                     date = d.getString("date"),
-                    score = if (d.isNull("score")) null else d.getDouble("score"),
-                    bad = d.optBoolean("bad"),
+                    perMood = Mood.entries.associateWith { pm.optInt(it.key, 0) }.filterValues { it > 0 },
+                    loggedMinutes = d.optInt("loggedMinutes"),
                     checkins = d.optInt("checkins"),
                     dominant = Mood.of(d.optString("dominant")),
                 )
@@ -179,8 +211,15 @@ class Api(private val s: Session) {
     }
 
     private fun parseLatest(o: JSONObject?): Latest? =
-        o?.let { Latest(Mood.of(it.optString("mood")), it.optString("note"), it.optString("at")) }
+        o?.let { Latest(Mood.of(it.optString("mood")), it.optJSONArray("tags").toStringList(), it.optString("note"), it.optString("at")) }
 }
+
+fun JSONArray?.toStringList(): List<String> =
+    if (this == null) emptyList() else (0 until length()).map { getString(it) }
+
+/** "giddy,cramps" -> "giddy · cramps" */
+fun tagsText(csvOrList: List<String>): String = csvOrList.filter { it.isNotBlank() }.joinToString(" · ") { tagLabel(it) }
+fun tagsText(csv: String): String = tagsText(csv.split(','))
 
 /** "2026-12-01 14:03:00.000Z" or ISO -> "3h ago" */
 fun relativeTime(pbOrIso: String): String {

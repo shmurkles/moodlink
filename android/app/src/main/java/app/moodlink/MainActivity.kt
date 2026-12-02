@@ -19,6 +19,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -150,25 +152,41 @@ private fun RoleScreen(api: Api, onDone: () -> Unit) {
 
 // ---------------------------------------------------------------------------
 
+/** 2 x 3 grid of big color tiles. One tap = mood set. */
 @Composable
 fun MoodGrid(selected: Mood?, onPick: (Mood) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Mood.entries.chunked(3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Mood.entries.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { m ->
                     val isSel = m == selected
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
-                            .background(m.color.copy(alpha = if (isSel) 0.45f else 0.15f))
-                            .then(if (isSel) Modifier.border(2.dp, m.color, RoundedCornerShape(14.dp)) else Modifier)
-                            .clickable { onPick(m) }.padding(vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    Box(
+                        Modifier.weight(1f).height(76.dp).clip(RoundedCornerShape(18.dp))
+                            .background(if (isSel) m.color else m.color.copy(alpha = 0.22f))
+                            .then(if (isSel) Modifier.border(3.dp, Color.Black.copy(alpha = 0.25f), RoundedCornerShape(18.dp)) else Modifier)
+                            .clickable { onPick(m) },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(m.emoji, fontSize = 30.sp)
-                        Text(m.label, fontSize = 13.sp)
+                        Text(m.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                            color = if (isSel) m.onColor() else Color(0xFF1F1F1F))
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TagChips(tags: List<Tag>, selected: Set<String>, accent: Color, onToggle: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        tags.forEach { t ->
+            FilterChip(
+                selected = t.key in selected,
+                onClick = { onToggle(t.key) },
+                label = { Text(t.label) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.35f)),
+            )
         }
     }
 }
@@ -177,29 +195,64 @@ fun MoodGrid(selected: Mood?, onPick: (Mood) -> Unit) {
 private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    fun savedTags() = s.myTags.split(',').filter { it.isNotBlank() }.toSet()
+
     var current by remember { mutableStateOf(Mood.of(s.myMood)) }
-    var note by remember { mutableStateOf("") }
+    var tags by remember { mutableStateOf(savedTags()) }
+    var note by remember { mutableStateOf(s.myNote) }
+    var showBody by remember { mutableStateOf(tags.any { t -> BODY_TAGS.any { it.key == t } }) }
     var invite by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
 
+    // Pick up moods set from the widget / another device.
+    LaunchedEffect(Unit) {
+        runCatching { api.refreshMyMood() }
+        current = Mood.of(s.myMood); tags = savedTags(); note = s.myNote
+    }
+
+    suspend fun refreshSurfaces() {
+        TrackerWidget().updateAll(ctx)
+        MoodNotifier.refresh(ctx)
+    }
+    fun saveDetails() = scope.launch {
+        try { api.updateDetails(tags.toList(), note); msg = ""; refreshSurfaces() }
+        catch (e: Exception) { msg = e.message ?: "Couldn't save" }
+    }
+
     Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("How are you feeling?", fontSize = 24.sp)
-        current?.let { Text("Now: ${it.emoji} ${it.label} · ${relativeTime(s.myMoodAt)}") }
-        OutlinedTextField(note, { note = it.take(280) }, label = { Text("Optional note") }, modifier = Modifier.fillMaxWidth())
+        Text("How are you?", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+        current?.let { Text("${it.label} · set ${relativeTime(s.myMoodAt)}", color = Color.Gray) }
+
         MoodGrid(current) { m ->
             scope.launch {
                 try {
-                    api.logMood(m, note)
-                    current = m; note = ""; msg = "Logged ${m.label}"
-                    TrackerWidget().updateAll(ctx)
-                    MoodNotifier.refresh(ctx)
+                    api.logMood(m)
+                    current = m; tags = emptySet(); note = ""; msg = ""
+                    refreshSurfaces()
                 } catch (e: Exception) { msg = e.message ?: "Failed" }
             }
         }
-        if (msg.isNotEmpty()) Text(msg)
+
+        // Optional detail for the current mood. Every chip tap saves immediately.
+        current?.let { m ->
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(m.color.copy(alpha = 0.10f)).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("More specific? (optional)", fontWeight = FontWeight.Medium)
+                TagChips(m.tags, tags, m.color) { k -> tags = if (k in tags) tags - k else tags + k; saveDetails() }
+                TextButton(onClick = { showBody = !showBody }, contentPadding = PaddingValues(0.dp)) {
+                    Text(if (showBody) "Body ▴" else "Body ▾")
+                }
+                if (showBody) TagChips(BODY_TAGS, tags, Color(0xFF78909C)) { k -> tags = if (k in tags) tags - k else tags + k; saveDetails() }
+                OutlinedTextField(note, { note = it.take(280) }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
+                if (note != s.myNote) TextButton(onClick = { saveDetails() }) { Text("Save note") }
+            }
+        }
+        if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error)
 
         HorizontalDivider()
-        Button(onClick = onStats, modifier = Modifier.fillMaxWidth()) { Text("My monthly stats") }
+        Button(onClick = onStats, modifier = Modifier.fillMaxWidth()) { Text("My stats") }
         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
             scope.launch { invite = runCatching { api.createInvite() }.getOrElse { "Error: ${it.message}" } }
         }) { Text("Invite an observer") }
@@ -211,10 +264,12 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLogout: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    var nudgeStatus by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var list by remember { mutableStateOf<List<Watched>>(emptyList()) }
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
@@ -229,23 +284,41 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLogo
     LaunchedEffect(Unit) { reload() }
 
     Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Checking in", fontSize = 24.sp)
+        Text("Checking in", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
         list.forEach { w ->
             val m = w.latest?.mood
-            val at = w.latest?.at.orEmpty()
-            val note = w.latest?.note.orEmpty()
+            val color = m?.color ?: Color(0xFFE0E0E0)
             ElevatedCard(Modifier.fillMaxWidth().clickable { onStats(w.id) }) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(m?.emoji ?: "·", fontSize = 40.sp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(w.name, fontSize = 18.sp)
-                        Text(if (m != null) "${m.label} · ${relativeTime(at)}" else "No check-ins yet")
+                Row(Modifier.height(IntrinsicSize.Min)) {
+                    Box(Modifier.width(14.dp).fillMaxHeight().background(color))
+                    Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(w.name, fontSize = 14.sp, color = Color.Gray)
+                        Text(m?.label ?: "No check-ins yet", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                        val tagLine = tagsText(w.latest?.tags.orEmpty())
+                        if (tagLine.isNotEmpty()) Text(tagLine)
+                        val note = w.latest?.note.orEmpty()
                         if (note.isNotBlank()) Text("“$note”", fontSize = 13.sp)
+                        if (m != null) Text("since ${relativeTime(w.latest?.at.orEmpty())}", fontSize = 12.sp, color = Color.Gray)
                     }
-                    Text("Stats ›")
+                    Text("Stats ›", Modifier.align(Alignment.CenterVertically).padding(end = 16.dp))
                 }
             }
+            // Nudge: one tap sends the tracker a gentle notification.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MoodNotifier.NUDGES.forEach { (kind, label) ->
+                    AssistChip(
+                        onClick = {
+                            scope.launch {
+                                val result = try { api.nudge(w.id, kind); "Sent “$label”" }
+                                catch (e: Exception) { e.message ?: "Couldn't send" }
+                                nudgeStatus = nudgeStatus + (w.id to result)
+                            }
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            nudgeStatus[w.id]?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
         }
 
         HorizontalDivider()

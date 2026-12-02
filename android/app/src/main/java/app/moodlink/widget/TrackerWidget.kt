@@ -28,6 +28,7 @@ import app.moodlink.Api
 import app.moodlink.MainActivity
 import app.moodlink.Mood
 import app.moodlink.Session
+import app.moodlink.onColor
 import app.moodlink.relativeTime
 
 private val MoodKey = ActionParameters.Key<String>("mood")
@@ -52,25 +53,30 @@ class TrackerWidget : GlanceAppWidget() {
         val current = Mood.of(s.myMood)
         Column(GlanceModifier.fillMaxSize().background(bg).padding(8.dp).cornerRadius(16.dp)) {
             Text(
-                current?.let { "Now: ${it.emoji} ${it.label} · ${relativeTime(s.myMoodAt)}" } ?: "How are you feeling?",
+                current?.let { "${it.label} · ${relativeTime(s.myMoodAt)}  ›" } ?: "How are you?  ›",
                 style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                modifier = GlanceModifier.padding(bottom = 4.dp).clickable(actionStartActivity<MainActivity>()),
+                modifier = GlanceModifier.padding(start = 4.dp, bottom = 4.dp).clickable(actionStartActivity<MainActivity>()),
             )
-            Mood.entries.chunked(3).forEach { row ->
+            // 2 columns x 3 rows of color tiles; one tap logs the mood. Details are added in the app.
+            Mood.entries.chunked(2).forEach { row ->
                 Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
                     row.forEach { m ->
                         val sel = m == current
                         Box(
-                            GlanceModifier.defaultWeight().fillMaxHeight().padding(2.dp)
+                            GlanceModifier.defaultWeight().fillMaxHeight().padding(3.dp)
                                 .cornerRadius(12.dp)
-                                .background(m.color.copy(alpha = if (sel) 0.55f else 0.18f))
+                                .background(if (sel) m.color else m.color.copy(alpha = 0.25f))
                                 .clickable(actionRunCallback<LogMoodAction>(actionParametersOf(MoodKey to m.key))),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(m.emoji, style = TextStyle(fontSize = 22.sp))
-                                Text(m.label, style = TextStyle(fontSize = 10.sp))
-                            }
+                            Text(
+                                m.label,
+                                style = TextStyle(
+                                    fontSize = 14.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    color = ColorProvider(if (sel) m.onColor() else Color(0xFF1F1F1F)),
+                                ),
+                            )
                         }
                     }
                 }

@@ -23,6 +23,11 @@ class Session(context: Context) {
     // Tracker's own last mood (for the tracker widget)
     var myMood: String get() = str("myMood"); set(v) = put("myMood", v)
     var myMoodAt: String get() = str("myMoodAt"); set(v) = put("myMoodAt", v)
+    /** id of the current mood entry, so tags/note can be added to it */
+    var myEntryId: String get() = str("myEntryId"); set(v) = put("myEntryId", v)
+    /** comma-separated tag keys on the current entry */
+    var myTags: String get() = str("myTags"); set(v) = put("myTags", v)
+    var myNote: String get() = str("myNote"); set(v) = put("myNote", v)
     /** myMoodAt value we already sent a stale-mood reminder for (one nudge per stale mood) */
     var remindedFor: String get() = str("remindedFor"); set(v) = put("remindedFor", v)
 
@@ -31,6 +36,7 @@ class Session(context: Context) {
     var watchName: String get() = str("watchName"); set(v) = put("watchName", v)
     var watchMood: String get() = str("watchMood"); set(v) = put("watchMood", v)
     var watchNote: String get() = str("watchNote"); set(v) = put("watchNote", v)
+    var watchTags: String get() = str("watchTags"); set(v) = put("watchTags", v)
     var watchAt: String get() = str("watchAt"); set(v) = put("watchAt", v)
 
     val loggedIn get() = token.isNotEmpty()

@@ -19,6 +19,8 @@ import app.moodlink.Mood
 import app.moodlink.R
 import app.moodlink.Session
 import app.moodlink.relativeTime
+import app.moodlink.tagsText
+import androidx.compose.ui.graphics.toArgb
 import java.time.Instant
 import java.time.LocalTime
 import java.util.concurrent.TimeUnit
@@ -39,6 +41,8 @@ object MoodNotifier {
     private const val CH_REMIND = "reminders"
     private const val ID_STATUS = 1
     private const val ID_REMIND = 2
+    private const val CH_NUDGE = "nudges"
+    private const val ID_NUDGE = 3
     private const val WORK = "mood-status"
 
     /** Call on app start / login for trackers. Idempotent. */
@@ -69,15 +73,18 @@ object MoodNotifier {
         val age = ageMs(s.myMoodAt)
         val stale = mood == null || age >= STALE_MS
 
+        val tags = tagsText(s.myTags)
         val (title, text) = when {
             mood == null -> "How are you feeling?" to "Tap to set your mood"
-            stale -> "${mood.emoji} ${mood.label} · ${relativeTime(s.myMoodAt)}" to
+            stale -> "${mood.label} · ${relativeTime(s.myMoodAt)}" to
                 "Still feeling ${mood.label.lowercase()}? Tap to update"
-            else -> "${mood.emoji} ${mood.label}" to "Set ${relativeTime(s.myMoodAt)} · tap to change"
+            else -> (if (tags.isEmpty()) mood.label else "${mood.label} · $tags") to
+                "Set ${relativeTime(s.myMoodAt)} · tap to change"
         }
 
         val status = NotificationCompat.Builder(context, CH_STATUS)
             .setSmallIcon(R.drawable.ic_stat_mood)
+            .apply { mood?.let { setColor(it.color.toArgb()) } } // tints the icon with the mood color
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(openApp(context))
@@ -109,6 +116,33 @@ object MoodNotifier {
         }
     }
 
+    /** Nudge text, shared by the observer's buttons and the tracker's notification. */
+    val NUDGES = linkedMapOf(
+        "thinking" to "💛 Thinking of you",
+        "checkin" to "How are you doing?",
+        "update" to "Mood update?",
+    )
+
+    /** Tracker side: an observer sent a nudge. Tapping opens the app to set a mood. */
+    fun showNudge(context: Context, fromName: String, kind: String) {
+        if (!canNotify(context)) return
+        ensureChannels(context)
+        val who = fromName.ifBlank { "Someone" }
+        val (title, text) = when (kind) {
+            "checkin" -> "$who is checking in" to "How are you doing? Tap to share your mood."
+            "update" -> "$who would love a mood update" to "Tap to set how you're feeling."
+            else -> "$who is thinking of you 💛" to "Tap to share how you're feeling, if you want."
+        }
+        NotificationManagerCompat.from(context).notify(ID_NUDGE, NotificationCompat.Builder(context, CH_NUDGE)
+            .setSmallIcon(R.drawable.ic_stat_mood)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build())
+    }
+
     private fun canNotify(context: Context) =
         Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -121,6 +155,9 @@ object MoodNotifier {
         })
         nm.createNotificationChannel(NotificationChannel(CH_REMIND, "Check-in reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Nudge when your mood hasn't been updated in 4 hours"
+        })
+        nm.createNotificationChannel(NotificationChannel(CH_NUDGE, "Nudges from observers", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "When someone checking in on you sends a nudge"
         })
     }
 

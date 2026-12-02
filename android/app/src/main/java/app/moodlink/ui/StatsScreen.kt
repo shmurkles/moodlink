@@ -2,8 +2,8 @@ package app.moodlink.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -19,18 +19,32 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.moodlink.Api
 import app.moodlink.DayStat
 import app.moodlink.Mood
 import app.moodlink.MonthStats
+import app.moodlink.moodOfTag
+import app.moodlink.tagLabel
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
 import java.util.Locale
 
-/** Monthly view: donut of time-in-mood + calendar heatmap of day scores (bad days outlined). */
+private val EMPTY = Color(0xFFE6E6E6)
+private val FUTURE = Color(0xFFF5F5F5)
+
+/**
+ * Month view, no scores:
+ *  - donut of time in each color mood
+ *  - one small donut per week (Mon–Sun)
+ *  - calendar where each day is split into color bands by time spent
+ *  - most-used tags
+ */
 @Composable
 fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
     var month by remember { mutableStateOf(YearMonth.now()) }
@@ -57,100 +71,101 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
 
         Text(st.trackerName, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
 
-        // ---- Time in each mood ------------------------------------------------
-        Text("Time spent in each mood", fontWeight = FontWeight.SemiBold)
+        // ---- Month ------------------------------------------------------------------
         if (st.loggedMinutes == 0) {
-            Text("No check-ins this month.")
+            Text("No moods logged this month.")
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Donut(st, Modifier.size(170.dp))
+                Donut(st.totalsMinutes, 150.dp, center = hours(st.loggedMinutes))
                 Spacer(Modifier.width(16.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Mood.entries.filter { (st.totalsMinutes[it] ?: 0) > 0 }
                         .sortedByDescending { st.totalsMinutes[it] }
                         .forEach { m ->
                             val mins = st.totalsMinutes[m] ?: 0
-                            val pct = 100.0 * mins / st.loggedMinutes
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(m.color))
-                                Spacer(Modifier.width(6.dp))
-                                Text("${m.emoji} ${m.label}  ${"%.0f".format(pct)}% · ${hours(mins)}", fontSize = 13.sp)
+                                Box(Modifier.size(12.dp).clip(CircleShape).background(m.color))
+                                Spacer(Modifier.width(8.dp))
+                                Text("${m.label}  ${pct(mins, st.loggedMinutes)} · ${hours(mins)}", fontSize = 14.sp)
                             }
                         }
                 }
             }
-            val pos = Mood.entries.filter { it.valence > 0 }.sumOf { st.totalsMinutes[it] ?: 0 }
-            val neg = Mood.entries.filter { it.valence < 0 }.sumOf { st.totalsMinutes[it] ?: 0 }
-            Text(
-                "Positive ${pct(pos, st.loggedMinutes)} · Neutral ${pct(st.loggedMinutes - pos - neg, st.loggedMinutes)} · " +
-                    "Difficult ${pct(neg, st.loggedMinutes)}",
-                fontSize = 13.sp,
-            )
             if (st.unloggedMinutes > 0) {
                 Text("Before first check-in: ${hours(st.unloggedMinutes)}", fontSize = 12.sp, color = Color.Gray)
             }
         }
 
-        // ---- Calendar heatmap ---------------------------------------------------
-        HorizontalDivider()
-        Text("Day by day", fontWeight = FontWeight.SemiBold)
-        Text(
-            if (st.badDays == 0) "No bad days this month" else "${st.badDays} bad day${if (st.badDays == 1) "" else "s"} this month",
-            color = if (st.badDays > 0) Color(0xFFC62828) else Color(0xFF2E7D32),
-        )
-        CalendarHeatmap(month, st.days) { selectedDay = it }
-        HeatLegend()
-
-        selectedDay?.let { d ->
-            ElevatedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(LocalDate.parse(d.date).let { "${it.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())}, ${it.dayOfMonth}" },
-                        fontWeight = FontWeight.SemiBold)
-                    if (d.score == null) Text("No data")
-                    else {
-                        Text("Mostly ${d.dominant?.emoji ?: ""} ${d.dominant?.label ?: "-"}")
-                        Text("Day score ${"%.2f".format(d.score)} (−2 rough … +2 great) · ${d.checkins} check-in(s)")
-                        if (d.bad) Text("Bad day", color = Color(0xFFC62828))
+        // ---- Weeks ------------------------------------------------------------------
+        val weeks = weeksOf(month, st.days)
+        if (weeks.any { it.total > 0 }) {
+            HorizontalDivider()
+            Text("Week by week", fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                weeks.forEach { w ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (w.total > 0) Donut(w.perMood, 48.dp) else Box(Modifier.size(48.dp).clip(CircleShape).background(EMPTY))
+                        Text(w.label, fontSize = 10.sp, color = Color.Gray)
                     }
                 }
             }
         }
+
+        // ---- Calendar ---------------------------------------------------------------
+        HorizontalDivider()
+        Text("Day by day", fontWeight = FontWeight.SemiBold)
+        Calendar(month, st.days) { selectedDay = it }
+        Legend()
+
+        selectedDay?.let { d -> DayDetail(d) }
+
+        // ---- Tags -------------------------------------------------------------------
+        if (st.tagCounts.isNotEmpty()) {
+            HorizontalDivider()
+            Text("Most used details", fontWeight = FontWeight.SemiBold)
+            TagCloud(st.tagCounts)
+        }
     }
 }
 
+// ---------------------------------------------------------------------------------------
+
 @Composable
-private fun Donut(st: MonthStats, modifier: Modifier) {
-    Box(modifier, contentAlignment = Alignment.Center) {
+private fun Donut(values: Map<Mood, Int>, size: Dp, center: String? = null) {
+    val total = values.values.sum().coerceAtLeast(1)
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val stroke = size.minDimension * 0.2f
-            val arcSize = Size(size.minDimension - stroke, size.minDimension - stroke)
-            val topLeft = Offset(stroke / 2, stroke / 2)
+            val stroke = this.size.minDimension * 0.22f
+            val arc = Size(this.size.minDimension - stroke, this.size.minDimension - stroke)
+            val tl = Offset(stroke / 2, stroke / 2)
             var start = -90f
             Mood.entries.forEach { m ->
-                val mins = st.totalsMinutes[m] ?: 0
-                if (mins == 0) return@forEach
-                val sweep = 360f * mins / st.loggedMinutes
-                drawArc(m.color, start, sweep - 0.8f, useCenter = false, topLeft = topLeft, size = arcSize, style = Stroke(stroke))
+                val v = values[m] ?: 0
+                if (v == 0) return@forEach
+                val sweep = 360f * v / total
+                drawArc(m.color, start, sweep, useCenter = false, topLeft = tl, size = arc, style = Stroke(stroke))
                 start += sweep
             }
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(hours(st.loggedMinutes), fontWeight = FontWeight.Bold)
-            Text("logged", fontSize = 11.sp, color = Color.Gray)
+        if (center != null) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(center, fontWeight = FontWeight.Bold)
+                Text("logged", fontSize = 11.sp, color = Color.Gray)
+            }
         }
     }
 }
 
-/** Month grid, Monday-first, one cell per day coloured by time-weighted mood score. */
+/** Monday-first month grid. Each day is split top-to-bottom into bands sized by time in each mood. */
 @Composable
-private fun CalendarHeatmap(month: YearMonth, days: List<DayStat>, onPick: (DayStat) -> Unit) {
+private fun Calendar(month: YearMonth, days: List<DayStat>, onPick: (DayStat) -> Unit) {
     val offset = month.atDay(1).dayOfWeek.value - 1
     val today = LocalDate.now()
     val cells: List<DayStat?> = List(offset) { null } + days
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("M", "T", "W", "T", "F", "S", "S").forEach {
-                Text(it, Modifier.weight(1f), fontSize = 11.sp, color = Color.Gray, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(it, Modifier.weight(1f), fontSize = 11.sp, color = Color.Gray, textAlign = TextAlign.Center)
             }
         }
         cells.chunked(7).forEach { week ->
@@ -161,14 +176,21 @@ private fun CalendarHeatmap(month: YearMonth, days: List<DayStat>, onPick: (DayS
                         if (d != null) {
                             val future = LocalDate.parse(d.date).isAfter(today)
                             Box(
-                                Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp))
-                                    .background(if (future) Color(0xFFF5F5F5) else heatColor(d.score))
-                                    .then(if (d.bad) Modifier.border(2.dp, Color(0xFF7F0000), RoundedCornerShape(5.dp)) else Modifier)
-                                    .then(if (!future) Modifier.clickableNoRipple { onPick(d) } else Modifier),
-                                contentAlignment = Alignment.Center,
+                                Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp))
+                                    .background(if (future) FUTURE else EMPTY)
+                                    .then(if (!future) Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null, onClick = { onPick(d) },
+                                    ) else Modifier),
                             ) {
-                                Text(d.date.takeLast(2).trimStart('0'), fontSize = 11.sp,
-                                    color = if ((d.score ?: 0.0) <= -1.25) Color.White else Color(0xFF424242))
+                                if (d.loggedMinutes > 0) DayBands(d)
+                                Text(
+                                    d.date.takeLast(2).trimStart('0'),
+                                    Modifier.align(Alignment.TopStart).padding(3.dp)
+                                        .clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.75f))
+                                        .padding(horizontal = 3.dp),
+                                    fontSize = 10.sp, color = Color(0xFF424242),
+                                )
                             }
                         }
                     }
@@ -179,36 +201,87 @@ private fun CalendarHeatmap(month: YearMonth, days: List<DayStat>, onPick: (DayS
 }
 
 @Composable
-private fun HeatLegend() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Rough ", fontSize = 11.sp, color = Color.Gray)
-        listOf(-2.0, -1.0, -0.5, 0.0, 0.5, 1.5).forEach {
-            Box(Modifier.padding(1.dp).size(14.dp).clip(RoundedCornerShape(3.dp)).background(heatColor(it)))
+private fun DayBands(d: DayStat) {
+    Canvas(Modifier.fillMaxSize()) {
+        var y = 0f
+        Mood.entries.forEach { m ->
+            val mins = d.perMood[m] ?: 0
+            if (mins == 0) return@forEach
+            // share of the logged part of the day; a partly-logged day still fills the cell
+            val h = size.height * mins / d.loggedMinutes
+            drawRect(m.color, topLeft = Offset(0f, y), size = Size(size.width, h))
+            y += h
         }
-        Text(" Great", fontSize = 11.sp, color = Color.Gray)
-        Spacer(Modifier.width(12.dp))
-        Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFE0E0E0)))
-        Text(" no data", fontSize = 11.sp, color = Color.Gray)
     }
 }
 
-private fun heatColor(score: Double?): Color = when {
-    score == null -> Color(0xFFE0E0E0)
-    score <= -1.25 -> Color(0xFFB71C1C)
-    score <= -0.75 -> Color(0xFFE57373)
-    score < -0.25 -> Color(0xFFFFCCBC)
-    score < 0.25 -> Color(0xFFFFF9C4)
-    score < 1.0 -> Color(0xFFA5D6A7)
-    else -> Color(0xFF43A047)
+@Composable
+private fun DayDetail(d: DayStat) {
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val date = LocalDate.parse(d.date)
+            Text("${date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())}, ${date.dayOfMonth}",
+                fontWeight = FontWeight.SemiBold)
+            if (d.loggedMinutes == 0) Text("No data")
+            Mood.entries.filter { (d.perMood[it] ?: 0) > 0 }.sortedByDescending { d.perMood[it] }.forEach { m ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(m.color))
+                    Spacer(Modifier.width(6.dp))
+                    Text("${m.label} · ${hours(d.perMood[m] ?: 0)}", fontSize = 14.sp)
+                }
+            }
+            if (d.checkins > 0) Text("${d.checkins} check-in${if (d.checkins == 1) "" else "s"}", fontSize = 12.sp, color = Color.Gray)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Legend() {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Mood.entries.forEach { m ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(m.color))
+                Text(" ${m.label}", fontSize = 10.sp, color = Color.Gray)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagCloud(counts: Map<String, Int>) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        counts.entries.sortedByDescending { it.value }.take(15).forEach { (k, n) ->
+            val c = moodOfTag(k)?.color ?: Color(0xFF78909C)
+            Text(
+                "${tagLabel(k)} ×$n",
+                Modifier.clip(RoundedCornerShape(50)).background(c.copy(alpha = 0.22f)).padding(horizontal = 10.dp, vertical = 5.dp),
+                fontSize = 13.sp,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+
+private data class WeekSum(val label: String, val perMood: Map<Mood, Int>) {
+    val total get() = perMood.values.sum()
+}
+
+/** Mon–Sun weeks touching this month, clipped to the month's days. */
+private fun weeksOf(month: YearMonth, days: List<DayStat>): List<WeekSum> {
+    val byDate = days.associateBy { LocalDate.parse(it.date) }
+    var start = month.atDay(1).with(DayOfWeek.MONDAY)
+    val out = mutableListOf<WeekSum>()
+    while (!start.isAfter(month.atEndOfMonth())) {
+        val inMonth = (0L..6L).map { start.plusDays(it) }.filter { YearMonth.from(it) == month }
+        val sums = Mood.entries.associateWith { m -> inMonth.sumOf { byDate[it]?.perMood?.get(m) ?: 0 } }.filterValues { it > 0 }
+        out += WeekSum("${inMonth.first().dayOfMonth}–${inMonth.last().dayOfMonth}", sums)
+        start = start.plusWeeks(1)
+    }
+    return out
 }
 
 private fun hours(mins: Int) = if (mins < 60) "${mins}m" else "%.1fh".format(mins / 60.0)
 private fun pct(part: Int, total: Int) = if (total == 0) "0%" else "%.0f%%".format(100.0 * part / total)
-
-@Composable
-private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier =
-    this.then(Modifier.clickable(
-        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-        indication = null,
-        onClick = onClick,
-    ))
