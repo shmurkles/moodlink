@@ -43,11 +43,18 @@ in normal use. If the server rejects a session anyway (it was revoked, or the ph
 back to the login screen instead of failing quietly. Each account is either a tracker or an observer, and stays that
 way.
 
-## Nudges
+## Reminders
 
-Observers can send one of two nudges: "💛 Thinking of you" or "How are you doing?". The tracker
-gets a notification that opens the app. It's limited to one per minute per observer, and it only arrives once Firebase
-is connected (see below).
+An observer's screen has a **Reminder** card with one button, "Send a reminder". It sends the tracker a notification,
+"<name> would love a mood update", which opens the app when tapped. It's limited to one per minute per observer.
+Observers themselves never get visible notifications. When the tracker checks in, their phone gets a silent push that
+only refreshes the home-screen widget. Reminders arrive only once Firebase is connected (see below).
+
+## Widgets
+
+Each role gets one widget, and the phone's widget picker only offers the one for your role: trackers get the
+six-tile mood widget, observers get the widget showing the tracker's current mood. Before you pick a role, or after
+logging out, neither is offered.
 
 ## How the stats work
 
@@ -135,15 +142,17 @@ After that, drop `--profile dev`.
    mapping and set `usesCleartextTraffic="false"` in the manifest.
 6. Recommended: put a Cloudflare Access policy on `mood.yourdomain.com/_/*` so the admin UI isn't public.
 
-### 3. Firebase Cloud Messaging (instant widget updates)
-FCM is free, and the Spark plan (no card) is enough.
-1. Create a Firebase project and add an Android app with package `app.moodlink`.
-2. Download `google-services.json` to `android/app/`.
-3. Uncomment the `com.google.gms.google-services` plugin in **both** `android/build.gradle.kts` and
-   `android/app/build.gradle.kts`.
-4. Firebase console → Project settings → Service accounts → Generate new private key. Save it on the homelab as
-   `server/secrets/firebase-service-account.json`.
-5. `docker compose restart push`. The log should say `FCM enabled`.
+### 3. Firebase Cloud Messaging (reminders + instant widget updates)
+FCM is free, and the Spark plan (no card) is enough. The code is already in place. It needs two files from your
+Firebase project:
+1. At https://console.firebase.google.com create a project (Google Analytics isn't needed), then add an
+   **Android app** with package name `app.moodlink`.
+2. Download `google-services.json` into `android/app/`. The build turns the Firebase plugin on by itself when that
+   file exists, and the file is git-ignored.
+3. Project settings → Service accounts → **Generate new private key**. Copy that JSON to the homelab as
+   `server/secrets/firebase-service-account.json`. Keep it private: it can send pushes as your project.
+4. On the homelab, run `docker compose restart push`. The log should say `FCM enabled`.
+5. Rebuild and reinstall the app on both phones, and open it once on each so it registers for pushes.
 
 ## Known gaps / next steps
 - Check-ins made from the widget while offline are dropped (there's a TODO to queue them with WorkManager).

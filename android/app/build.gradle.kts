@@ -10,9 +10,10 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    // Uncomment once app/google-services.json exists (see README "Connect Firebase")
-    // id("com.google.gms.google-services")
 }
+
+// Firebase push turns on by itself once app/google-services.json is dropped in (see README).
+if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
 
 android {
     namespace = "app.moodlink"

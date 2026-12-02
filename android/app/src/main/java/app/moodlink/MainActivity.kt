@@ -52,6 +52,7 @@ import app.moodlink.ui.spans
 import app.moodlink.ui.StatsScreen
 import app.moodlink.widget.ObserverWidget
 import app.moodlink.widget.TrackerWidget
+import app.moodlink.widget.WidgetRoles
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -91,6 +92,7 @@ private fun App(s: Session, api: Api) {
             }
         }
         MoodNotifier.start(ctx) // shows the status notification for trackers, clears it otherwise
+        WidgetRoles.apply(ctx, if (s.loggedIn) s.role else "") // widget picker offers only your role's widget
     }
 
     // The whole app takes the day color: the last 24h average for the tracker (yourself, or who you watch).
@@ -459,24 +461,25 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
                     Text("Stats ›", Modifier.align(Alignment.CenterVertically).padding(end = 16.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                 }
             }
-            // Nudge: one tap sends the tracker a gentle notification.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MoodNotifier.NUDGES.forEach { (kind, label) ->
-                    AssistChip(
+            // Reminder: sends her phone a push asking her to update her mood (one per minute at most).
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(1.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Reminder", fontWeight = FontWeight.SemiBold)
+                    Text("Send ${w.name} a notification asking for a mood update.", fontSize = 14.sp, color = Color.Gray)
+                    Button(
                         onClick = {
                             scope.launch {
-                                val result = try { api.nudge(w.id, kind); "Sent “$label”" }
+                                val result = try { api.nudge(w.id, "update"); "Reminder sent" }
                                 catch (e: Exception) { e.message ?: "Couldn't send" }
                                 nudgeStatus = nudgeStatus + (w.id to result)
                             }
                         },
-                        label = { Text(label) },
-                        colors = AssistChipDefaults.assistChipColors(containerColor = Color.White, labelColor = MaterialTheme.colorScheme.primary),
-                        border = AssistChipDefaults.assistChipBorder(enabled = true, borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                    )
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Send a reminder") }
+                    nudgeStatus[w.id]?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
                 }
             }
-            nudgeStatus[w.id]?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
         }
 
         // An observer follows one person: the code box only shows until they've connected.

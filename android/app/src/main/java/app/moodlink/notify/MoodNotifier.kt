@@ -117,10 +117,6 @@ object MoodNotifier {
     }
 
     /** Nudge text, shared by the observer's buttons and the tracker's notification. */
-    val NUDGES = linkedMapOf(
-        "thinking" to "💛 Thinking of you",
-        "checkin" to "How are you doing?",
-    )
 
     /** Tracker side: an observer sent a nudge. Tapping opens the app to set a mood. */
     fun showNudge(context: Context, fromName: String, kind: String) {
