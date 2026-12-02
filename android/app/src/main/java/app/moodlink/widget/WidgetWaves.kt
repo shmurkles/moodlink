@@ -17,7 +17,7 @@ import kotlin.math.sin
  * The flipper only runs while the home screen is showing.
  */
 object WidgetWaves {
-    private const val FRAMES = 14
+    private const val FRAMES = 24
     private const val W = 90
     private const val H = 100
     private const val BG = 0xFFFAFAFA.toInt()
@@ -36,8 +36,10 @@ object WidgetWaves {
 
     private fun frames(c: Int): List<Bitmap> = (0 until FRAMES).map { f ->
         val t = f / FRAMES.toFloat()
-        val drift = t                                     // one band spacing per loop
-        val wobble = 0.8f * sin(2 * PI.toFloat() * t)     // gentle sway that also returns to the start
+        // Only the upward drift moves: each loop shifts the pattern up by exactly one band, so frame N+1 is frame 0
+        // and there's nothing that visibly resets. (A sway that goes back and forth reads as a loop on a widget.)
+        val drift = t
+        val wobble = 1.1f
         val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp)
         cv.drawColor(BG)

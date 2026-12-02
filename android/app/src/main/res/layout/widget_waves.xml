@@ -5,6 +5,6 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:autoStart="true"
-    android:flipInterval="400"
+    android:flipInterval="260"
     android:inAnimation="@anim/wave_in"
     android:outAnimation="@anim/wave_out" />
