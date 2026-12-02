@@ -77,7 +77,7 @@ logging out, neither is offered.
   - **Body:** time with each symptom, split by the mood it came with. Each symptom is a shade of that mood's color,
     the same way sub-moods are.
 - At the top, a **timeline** and summary for the month (by day). Tap a week donut to switch it to that week (by day),
-  or a calendar day for that day (by hour). "Show month" goes back.
+  or a calendar day for that day (by hour). "Back to <month>" (or tapping it again) goes back.
 - Then **week by week** (one small donut per Monday–Sunday week) and a **calendar** where each day reads like a
   vertical clock: 12am at the top, midnight at the bottom, colored in the order things happened.
 - The app computes these from the raw check-ins. The server's `/api/mood/stats` route is still there for other

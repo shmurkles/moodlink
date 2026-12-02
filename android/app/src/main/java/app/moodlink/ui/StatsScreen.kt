@@ -102,7 +102,9 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
         val periodSpans = monthSpans.clip(from, to)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(heading, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-            if (day != null || week != null) TextButton(onClick = { selectedDay = null; selectedWeek = null }) { Text("Show month") }
+            if (day != null || week != null) TextButton(onClick = { selectedDay = null; selectedWeek = null }) {
+                Text("Back to ${month.month.getDisplayName(TextStyle.FULL, loc)}")
+            }
         }
         // by hour for a day, by day for a week or the month
         val ticks: List<Float>; val labels: List<Pair<Float, String>>
