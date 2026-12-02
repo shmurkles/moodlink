@@ -84,6 +84,12 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(EXTRA_AMEND)?.let { amendRequest.value = it }
     }
 
+    // the launcher icon follows the 24h color; switch it only while the app isn't on screen
+    override fun onStop() {
+        super.onStop()
+        runCatching { IconSwitcher.apply(this) }
+    }
+
     companion object { const val EXTRA_AMEND = "amend" }
 }
 

@@ -43,7 +43,12 @@ Both roles share one design. The background is soft bands of color rising up the
 color, or the last-24-hour average until something is picked (for an observer, the tracker's current mood).
 Buttons, links and chips use that 24-hour average, darkened when it's too light to read, or charcoal before anything
 is logged. Tiles, panels and buttons are flat rounded shapes with a soft 2dp shadow, and the selected mood tile has
-a darker edge that slowly breathes. The observer screen shows the tracker's mood on a white card with a mood-colored
+a darker edge that slowly breathes.
+
+The launcher icon is the same wave bands, in whichever of seven colors (the six moods, or charcoal before anything is
+logged) is closest to the 24-hour color. Android can't recolor an icon, so the manifest has one launcher alias per
+color and `IconSwitcher.kt` enables the closest one each time the app goes to the background. Some launchers drop
+the home-screen shortcut when it switches; the app drawer always has it. The observer screen shows the tracker's mood on a white card with a mood-colored
 strip, a tinted **Reminder** panel, and a **Stats** button.
 
 To change the set, edit these together: a new migration in `server/pocketbase/pb_migrations/` (allowed values),

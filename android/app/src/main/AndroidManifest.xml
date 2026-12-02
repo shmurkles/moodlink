@@ -9,19 +9,94 @@
          Set usesCleartextTraffic="true" temporarily if you ever test against http://10.0.2.2:8090. -->
     <application
         android:label="@string/app_name"
-        android:icon="@android:drawable/sym_def_app_icon"
+        android:icon="@mipmap/ic_launcher_neutral"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTask"
+            android:exported="true" />
+
+        <!-- Launcher entries, one per icon color. Exactly one is enabled at a time: the app switches to the one
+             closest to the last-24h mood color when it goes to the background (IconSwitcher). -->
+        <activity-alias
+            android:name=".IconNeutral"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_neutral"
+            android:enabled="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconBright"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_bright"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconCalm"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_calm"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconLow"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_low"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconAnxious"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_anxious"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconIrritable"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_irritable"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconDrained"
+            android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher_drained"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- Tracker: tap a mood right on the home screen -->
         <receiver
