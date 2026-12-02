@@ -87,7 +87,8 @@ class TrackerWidget : GlanceAppWidget() {
         Box(GlanceModifier.fillMaxSize().background(bg).cornerRadius(16.dp)) {
             AndroidRemoteViews(WidgetWaves.remoteViews(LocalContext.current, waveColor), GlanceModifier.fillMaxSize())
             Column(GlanceModifier.fillMaxSize().padding(12.dp)) {
-                if (pMood != null && (state == "ok" || state == "err") && age < 30 * 60_000L) Prompt(pMood, state == "ok")
+                // the card comes up the moment a tile is tapped and fills in when the save is done
+                if (pMood != null && (state == "saving" || ((state == "ok" || state == "err") && age < 30 * 60_000L))) Prompt(pMood, state)
                 else Grid(shown)
             }
         }
@@ -128,23 +129,43 @@ class TrackerWidget : GlanceAppWidget() {
 
     /** Shown right after a tap: confirms it (or says it failed), offers to add details in the app, and can be dismissed. */
     @Composable
-    private fun ColumnScope.Prompt(m: Mood, ok: Boolean) {
+    private fun ColumnScope.Prompt(m: Mood, phase: String) {
+        val ok = phase == "ok"
+        val saving = phase == "saving"
+        val card = GlanceModifier.fillMaxWidth().defaultWeight().cornerRadius(14.dp).background(m.color).padding(12.dp)
         Box(
-            GlanceModifier.fillMaxWidth().defaultWeight().cornerRadius(14.dp).background(m.color).padding(12.dp)
-                .clickable(if (ok) actionStartActivity<MainActivity>(actionParametersOf(AmendKey to m.key))
-                           else actionRunCallback<LogMoodAction>(actionParametersOf(MoodKey to m.key))),
+            when {
+                saving -> card
+                ok -> card.clickable(actionStartActivity<MainActivity>(actionParametersOf(AmendKey to m.key)))
+                else -> card.clickable(actionRunCallback<LogMoodAction>(actionParametersOf(MoodKey to m.key)))
+            },
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (ok) "${m.label} logged" else "Couldn't save ${m.label}",
+                Text(when { saving -> m.label; ok -> "${m.label} logged"; else -> "Couldn't save ${m.label}" },
                     style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ColorProvider(m.onColor()), textAlign = TextAlign.Center))
                 Spacer(GlanceModifier.height(10.dp))
-                Box(
-                    GlanceModifier.cornerRadius(20.dp).background(Color.White).padding(horizontal = 16.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(if (ok) "Add a secondary mood?" else "Tap to try again",
-                        style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ColorProvider(Ink)))
+                // same size slot either way, so nothing jumps when the save finishes and the button replaces the bar
+                Box(GlanceModifier.height(36.dp), contentAlignment = Alignment.Center) {
+                    if (saving) {
+                        // the launcher animates this on its own while the save is in flight
+                        // our own ProgressBar: Glance's indicator ignores its color in the moving (indeterminate) style
+                        val ink = m.onColor().toArgb()
+                        AndroidRemoteViews(
+                            android.widget.RemoteViews(LocalContext.current.packageName, app.moodlink.R.layout.widget_progress).apply {
+                                // Android 12+; older phones keep the system color
+                                if (android.os.Build.VERSION.SDK_INT >= 31)
+                                    setColorStateList(app.moodlink.R.id.progress, "setIndeterminateTintList", android.content.res.ColorStateList.valueOf(ink))
+                            },
+                            GlanceModifier.width(120.dp).height(8.dp),
+                        )
+                    } else Box(
+                        GlanceModifier.cornerRadius(20.dp).background(Color.White).padding(horizontal = 16.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(if (ok) "Add a secondary mood?" else "Tap to try again",
+                            style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = ColorProvider(Ink)))
+                    }
                 }
             }
         }
@@ -163,16 +184,18 @@ class LogMoodAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val mood = Mood.of(parameters[MoodKey]) ?: return
         val s = Session(context)
-        // instant feedback: the tapped tile lights up and the header says it's saving
+        // instant feedback: the card for this mood comes up right away with a progress bar while it saves
         s.widgetPrompt = "saving:${mood.key}"
         refreshTrackerWidget(context)
-        s.widgetPrompt = try {
+        val result = try {
             Api(s).logMood(mood)
             "ok:${mood.key}:${System.currentTimeMillis()}"
         } catch (e: Exception) {
             android.util.Log.w("Moodlink", "widget log failed", e)
             "err:${mood.key}:${System.currentTimeMillis()}"
         }
+        // if it was dismissed while saving, stay dismissed
+        if (s.widgetPrompt == "saving:${mood.key}") s.widgetPrompt = result
         refreshTrackerWidget(context)
         app.moodlink.notify.MoodNotifier.refresh(context)
     }
