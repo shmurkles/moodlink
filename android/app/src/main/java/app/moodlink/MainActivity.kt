@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -174,22 +175,23 @@ fun MoodGrid(selected: Mood?, selectedSince: String = "", onPick: (Mood) -> Unit
                     val isSel = m == selected
                     Box(
                         Modifier.weight(1f).height(76.dp)
-                            // selected tile: a soft glow in its own color fading out from the stroke
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (isSel) m.color else m.color.copy(alpha = 0.22f))
+                            // selected tile: the stroke is darkest at the edge and fades into the fill toward the middle
                             .then(if (isSel) Modifier.drawBehind {
-                                val steps = 10
-                                for (i in steps downTo 1) {
-                                    val grow = (i * 1.4f).dp.toPx()
+                                val steps = 12
+                                val w = 0.7.dp.toPx()
+                                for (i in 0 until steps) {
+                                    val inset = i * w + w / 2
                                     drawRoundRect(
-                                        m.color.copy(alpha = 0.10f * (1f - i / (steps + 1f))),
-                                        topLeft = Offset(-grow, -grow),
-                                        size = Size(size.width + grow * 2, size.height + grow * 2),
-                                        cornerRadius = CornerRadius(18.dp.toPx() + grow),
+                                        Color.Black.copy(alpha = 0.30f * (1f - i / steps.toFloat())),
+                                        topLeft = Offset(inset, inset),
+                                        size = Size(size.width - inset * 2, size.height - inset * 2),
+                                        cornerRadius = CornerRadius((18.dp.toPx() - inset).coerceAtLeast(0f)),
+                                        style = Stroke(w),
                                     )
                                 }
                             } else Modifier)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (isSel) m.color else m.color.copy(alpha = 0.22f))
-                            .then(if (isSel) Modifier.border(3.dp, Color.Black.copy(alpha = 0.25f), RoundedCornerShape(18.dp)) else Modifier)
                             .clickable { onPick(m) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -331,7 +333,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
                 Text(
                     when {
                         saving -> "Submitting..."
-                        dirty -> if (mood != savedMood) "Submit ${mood?.label}" else "Update"
+                        dirty -> "Submit"
                         savedMood != null -> "Submitted"
                         else -> "Pick a mood"
                     },
