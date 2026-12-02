@@ -323,6 +323,25 @@ private fun TrackerHome(s: Session, api: Api, amend: MutableState<String?>, onSt
 
     var invite by remember { mutableStateOf("") }
     var inviteError by remember { mutableStateOf("") }
+    // shown briefly where the code card was, once someone has used the code
+    var inviteNotice by remember { mutableStateOf("") }
+    // While a code is on screen, check every few seconds whether someone used it, and close the card when they do.
+    LaunchedEffect(invite) {
+        if (invite.isEmpty()) return@LaunchedEffect
+        val before = runCatching { api.myObserverIds() }.getOrNull() ?: return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(3000)
+            val now = runCatching { api.myObserverIds() }.getOrNull() ?: continue
+            if ((now - before).isNotEmpty()) {
+                invite = ""
+                inviteNotice = "Observer connected"
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                kotlinx.coroutines.delay(4000)
+                inviteNotice = ""
+                break
+            }
+        }
+    }
     // New invite codes: one every 2 minutes (the server enforces it too). Counts down on the button.
     var inviteReadyAt by remember { mutableStateOf(0L) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -530,9 +549,13 @@ private fun TrackerHome(s: Session, api: Api, amend: MutableState<String?>, onSt
                     colors = CardDefaults.cardColors(containerColor = Color.White),
                     elevation = CardDefaults.cardElevation(2.dp),
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Share this code (valid 24h)", fontSize = 14.sp, color = Color.Gray)
+                    Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Share this code (valid 24h)", Modifier.weight(1f), fontSize = 14.sp, color = Color.Gray)
+                            // the code stays valid after closing; it just stops taking up the screen
+                            TextButton(onClick = { invite = "" }) { Text("Close") }
+                        }
+                        Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(invite, Modifier.weight(1f), fontSize = 34.sp, letterSpacing = 6.sp, fontWeight = FontWeight.Medium)
                             OutlinedButton(onClick = {
                                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(invite)); copied = true
@@ -541,6 +564,7 @@ private fun TrackerHome(s: Session, api: Api, amend: MutableState<String?>, onSt
                     }
                 }
             }
+            if (inviteNotice.isNotEmpty()) Text(inviteNotice, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
             TextButton(onClick = onLogout, modifier = Modifier.reveal(6)) { Text("Log out") }
         }
     }

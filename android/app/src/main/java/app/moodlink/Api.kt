@@ -154,6 +154,11 @@ class Api(private val s: Session) {
     suspend fun createInvite(): String =
         JSONObject(call("POST", "/api/mood/invite", JSONObject())).getString("code")
 
+    /** Tracker: ids of the people observing me (grows when someone redeems an invite code). */
+    suspend fun myObserverIds(): Set<String> =
+        JSONObject(call("GET", "/api/collections/users/records/${s.userId}", query = mapOf("fields" to "observers")))
+            .optJSONArray("observers").toStringList().toSet()
+
     // ---- observer ------------------------------------------------------------
 
     suspend fun redeem(code: String): Watched {
