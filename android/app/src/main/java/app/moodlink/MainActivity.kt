@@ -363,9 +363,9 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
 
             // Submit: colored + enabled when there are changes; afterwards it stays as a quiet "Submitted".
             val c = mood?.color ?: Color(0xFFBDBDBD)
-            // While it says "Submitted" (or is submitting), lighter bands of the mood color rise through it,
-            // like the screen background: a quiet sign the mood went out and is live.
-            val live = mood != null && (saving || (!dirty && savedMood != null))
+            // While submitting, lighter bands of the mood color rise through it like the screen background;
+            // once it says "Submitted" it settles to a solid fill, so the change itself is the feedback.
+            val live = mood != null && saving
             val rise by rememberInfiniteTransition(label = "submitted")
                 .animateFloat(0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "rise")
             val pill = RoundedCornerShape(50)
@@ -386,7 +386,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
                 colors = ButtonDefaults.buttonColors(
                     containerColor = c, contentColor = mood?.onColor() ?: Color.White,
                     // once submitted it keeps the mood's color; only the label changes
-                    disabledContainerColor = if (mood != null) Color.Transparent else lerp(Color.White, c, 0.18f),
+                    disabledContainerColor = when { live -> Color.Transparent; mood != null -> c; else -> lerp(Color.White, c, 0.18f) },
                     disabledContentColor = mood?.onColor() ?: Color(0xFF616161),
                 ),
             ) {
