@@ -21,8 +21,8 @@ if (fs.existsSync(CRED)) {
 const DEAD_TOKEN_CODES = new Set([
   "messaging/registration-token-not-registered",
   "messaging/invalid-registration-token",
-  "messaging/invalid-argument",
 ]);
+// Note: "messaging/invalid-argument" is about the message, not the phone, so it must not delete tokens.
 
 function reply(res, code, obj) {
   res.writeHead(code, { "content-type": "application/json" });

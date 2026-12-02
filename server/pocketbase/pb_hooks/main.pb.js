@@ -154,7 +154,7 @@ routerAdd("POST", "/api/mood/nudge", (e) => {
   const devices = u.pushToUsers($app, [tracker.id], {
     type: "nudge",
     kind: kind,
-    from: e.auth.id,
+    fromId: e.auth.id, // "from" is reserved by FCM
     fromName: u.displayName(e.auth),
   });
   return e.json(200, { ok: true, devices: devices });
