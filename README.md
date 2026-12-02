@@ -35,6 +35,14 @@ be edited afterwards, only its tags and note.
 To change the set, edit these together: a new migration in `server/pocketbase/pb_migrations/` (allowed values),
 `MOODS` in `server/pocketbase/pb_hooks/utils.js`, and `android/.../Mood.kt`.
 
+## Staying signed in
+
+Login is by emailed code, once per phone. The app renews its session every time it opens, and the tracker's
+background worker renews it at least every 12 hours, so the session (PocketBase's default is 7 days) never runs out
+in normal use. If the server rejects a session anyway (it was revoked, or the phone was off for weeks), the app goes
+back to the login screen instead of failing quietly. Each account is either a tracker or an observer, and stays that
+way.
+
 ## Nudges
 
 Observers can send one of three nudges: "💛 Thinking of you", "How are you doing?" or "Mood update?". The tracker

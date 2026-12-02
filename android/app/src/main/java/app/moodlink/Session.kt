@@ -39,6 +39,9 @@ class Session(context: Context) {
     var watchTags: String get() = str("watchTags"); set(v) = put("watchTags", v)
     var watchAt: String get() = str("watchAt"); set(v) = put("watchAt", v)
 
+    /** epoch millis of the last successful session renewal */
+    var authRefreshedAt: Long get() = str("authRefreshedAt").toLongOrNull() ?: 0L; set(v) = put("authRefreshedAt", v.toString())
+
     val loggedIn get() = token.isNotEmpty()
 
     fun clear() {

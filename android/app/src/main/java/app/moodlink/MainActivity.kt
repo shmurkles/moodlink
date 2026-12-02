@@ -37,8 +37,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -95,6 +93,14 @@ private fun App(s: Session, api: Api) {
     }
 
     val logout = { MoodNotifier.stop(ctx); s.clear(); screen = Screen.Login }
+
+    // Renew the session on every open; if the server says it's gone, go back to login instead of failing quietly.
+    LaunchedEffect(Unit) {
+        if (s.loggedIn) runCatching { api.refreshAuth() }.onFailure { android.util.Log.w("Moodlink", "session renewal failed", it) }
+    }
+    LaunchedEffect(Unit) {
+        AuthEvents.lost.collect { MoodNotifier.stop(ctx); screen = Screen.Login }
+    }
     when (screen) {
         Screen.Login -> LoginScreen(s, api) { screen = home() }
         Screen.Role -> RoleScreen(api) { screen = home() }
@@ -189,7 +195,7 @@ fun MoodGrid(selected: Mood?, selectedSince: String = "", onPick: (Mood) -> Unit
                     Box(
                         Modifier.weight(1f).height(76.dp)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(if (isSel) m.color else m.color.copy(alpha = 0.22f))
+                            .background(if (isSel) m.color else lerp(Color.White, m.color, 0.22f))
                             // selected tile: the stroke is darkest at the edge and fades into the fill toward the middle
                             .then(if (isSel) Modifier.drawBehind {
                                 val steps = 12
@@ -232,7 +238,7 @@ fun TagChips(tags: List<Tag>, selected: Set<String>, accent: Color, trailing: @C
                 selected = t.key in selected,
                 onClick = { onToggle(t.key) },
                 label = { Text(t.label) },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.35f)),
+                colors = FilterChipDefaults.filterChipColors(containerColor = Color.White, selectedContainerColor = lerp(Color.White, accent, 0.35f)),
             )
         }
         trailing()
@@ -273,7 +279,9 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
     suspend fun loadDayColor() {
         val now = java.time.Instant.now()
         val from = now.minus(java.time.Duration.ofHours(24))
-        runCatching { api.entries(s.userId, from, now) }.onSuccess { dayColor = averageColor(spans(it, from, now, now)) }
+        runCatching { api.entries(s.userId, from, now) }
+            .onSuccess { dayColor = averageColor(spans(it, from, now, now)) }
+            .onFailure { android.util.Log.w("Moodlink", "24h color failed", it) }
     }
     LaunchedEffect(Unit) { runCatching { api.refreshMyMood() }; loadSaved(); loadDayColor() }
 
@@ -298,11 +306,9 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
         } finally { saving = false }
     }
 
-    var boxTop by remember { mutableStateOf(0f) }
-    var submitY by remember { mutableStateOf<Float?>(null) }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { boxTop = it.positionInRoot().y }) {
+    Box(Modifier.fillMaxSize()) {
         // Bands of the mood's color rising from the Submit button; a brighter set goes out on submit.
-        MoodWaves(mood?.color, burst.value, submitY?.let { it - boxTop }, Modifier.matchParentSize())
+        MoodWaves(mood?.color, burst.value, Modifier.matchParentSize())
 
         Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("How are you?", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
@@ -317,7 +323,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
 
             mood?.let { m ->
                 Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(m.color.copy(alpha = 0.10f)).padding(14.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(lerp(Color.White, m.color, 0.10f)).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("More specific? (optional)", fontWeight = FontWeight.Medium)
@@ -330,11 +336,13 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
                         FilterChip(
                             selected = showNote || note.isNotBlank(),
                             onClick = { showNote = !showNote },
+                            colors = FilterChipDefaults.filterChipColors(containerColor = Color.White, selectedContainerColor = lerp(Color.White, Color(0xFF78909C), 0.35f)),
                             label = { Text(if (note.isNotBlank() && !showNote) "\"${note.take(16)}${if (note.length > 16) "..." else ""}\"" else "+ Custom") },
                         )
                     }) { k -> tags = if (k in tags) tags - k else tags + k }
                     if (showBody && showNote) {
-                        OutlinedTextField(note, { note = it.take(280) }, placeholder = { Text("Write your own…") }, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(note, { note = it.take(280) }, placeholder = { Text("Write your own...") }, modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White))
                     }
                 }
             }
@@ -344,11 +352,12 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
             Button(
                 onClick = { submit() },
                 enabled = dirty && !saving,
-                modifier = Modifier.fillMaxWidth().height(54.dp)
-                    .onGloballyPositioned { submitY = it.positionInRoot().y + it.size.height / 2f },
+                modifier = Modifier.fillMaxWidth().height(54.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = c, contentColor = mood?.onColor() ?: Color.White,
-                    disabledContainerColor = c.copy(alpha = 0.18f), disabledContentColor = Color(0xFF2E7D32),
+                    // once submitted it keeps the mood's color; only the label changes
+                    disabledContainerColor = if (mood != null) c else lerp(Color.White, c, 0.18f),
+                    disabledContentColor = mood?.onColor() ?: Color(0xFF616161),
                 ),
             ) {
                 Text(
@@ -371,14 +380,29 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
         Button(onClick = onStats, modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)) { Text("My stats") }
         OutlinedButton(modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = accentText),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = accentText),
             border = androidx.compose.foundation.BorderStroke(1.dp, accentText.copy(alpha = 0.6f)),
             onClick = {
                 scope.launch { invite = runCatching { api.createInvite() }.getOrElse { "Error: ${it.message}" } }
             }) { Text("Invite an observer") }
         if (invite.isNotEmpty()) {
-            Text("Share this code (valid 24h):")
-            Text(invite, fontSize = 34.sp, letterSpacing = 6.sp)
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            var copied by remember(invite) { mutableStateOf(false) }
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(2.dp),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Share this code (valid 24h)", fontSize = 14.sp, color = Color.Gray)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(invite, Modifier.weight(1f), fontSize = 34.sp, letterSpacing = 6.sp, fontWeight = FontWeight.Medium)
+                        OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = accentText), onClick = {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(invite)); copied = true
+                        }) { Text(if (copied) "Copied" else "Copy") }
+                    }
+                }
+            }
         }
         TextButton(onClick = onLogout, colors = ButtonDefaults.textButtonColors(contentColor = accentText)) { Text("Log out") }
         }

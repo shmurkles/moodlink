@@ -15,52 +15,55 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.TileMode
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
- * Ripples seen from above: soft bands of the mood's color that travel up the screen from [anchorY]
- * (the Submit button), as if the mood is being sent out. Below the anchor is a steady glow.
- * [burst] is a one-shot 0..1 progress: while it runs, a set of brighter bands launches upward.
+ * Ripples seen from above: an endless pattern of soft bands in the mood's color drifting up the whole screen.
+ * There's no spawn point. The pattern repeats, and how stretched and offset it is changes smoothly from left to
+ * right and slowly over time, so the bands bend and breathe instead of moving as flat stripes.
+ * [burst] is a one-shot 0..1 progress: while it runs the bands brighten, then settle.
  */
 @Composable
-fun MoodWaves(color: Color?, burst: Float, anchorY: Float? = null, modifier: Modifier = Modifier) {
+fun MoodWaves(color: Color?, burst: Float, modifier: Modifier = Modifier) {
     val c by animateColorAsState(color ?: Color(0xFFB0BEC5), tween(900), label = "waveColor")
-    val t by rememberInfiniteTransition(label = "waves")
-        .animateFloat(0f, 1f, infiniteRepeatable(tween(6000, easing = LinearEasing), RepeatMode.Restart), label = "t")
+    val tr = rememberInfiniteTransition(label = "waves")
+    // phase of the upward drift: one band spacing per cycle, so the loop is seamless
+    val drift by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(5000, easing = LinearEasing), RepeatMode.Restart), label = "drift")
+    // slow wobble of the left-to-right stretch
+    val wobble by tr.animateFloat(0f, (2 * PI).toFloat(), infiniteRepeatable(tween(17000, easing = LinearEasing), RepeatMode.Restart), label = "wobble")
 
     Canvas(modifier) {
+        val w = size.width
         val h = size.height
-        val anchor = anchorY ?: (h * 0.7f)
+        val pulse = sin(PI.toFloat() * burst.coerceIn(0f, 1f))
+        val peak = (0.20f + 0.25f * pulse)
 
-        // the source: a glow from the anchor down to the bottom
-        drawRect(
-            Brush.verticalGradient(listOf(c.copy(alpha = 0f), c.copy(alpha = 0.30f), c.copy(alpha = 0.45f)), startY = anchor - h * 0.08f, endY = h),
-            topLeft = Offset(0f, anchor - h * 0.08f), size = Size(size.width, h - anchor + h * 0.08f),
-        )
+        // even base tint so nothing looks like a hard edge
+        drawRect(c.copy(alpha = 0.10f + 0.06f * pulse))
 
-        // idle: three faint bands always drifting up
-        val n = 3
-        for (k in 0 until n) {
-            val p = (t + k.toFloat() / n) % 1f
-            band(c, anchor - p * anchor, h * 0.10f, 0.22f * (1f - p))
-        }
-
-        // submit: a stronger set, staggered, faster
-        if (burst > 0f && burst < 1f) {
-            for (k in 0 until 3) {
-                val p = ((burst * 1.4f) - k * 0.2f).coerceIn(0f, 1f)
-                if (p <= 0f || p >= 1f) continue
-                band(c, anchor - p * (anchor + h * 0.1f), h * (0.12f + 0.06f * p), 0.55f * (1f - p))
-            }
+        val strips = 180
+        for (i in 0 until strips) {
+            // whole-pixel columns that touch exactly: no overlap (darker seams) and no gaps
+            val x0 = (w * i / strips).toInt().toFloat()
+            val x1 = (w * (i + 1) / strips).toInt().toFloat()
+            val u = (i + 0.5f) / strips                       // 0..1 across the screen
+            // band spacing stretches and squeezes across x, and slowly over time
+            val period = h * (0.28f + 0.06f * sin(u * 1.6f * PI.toFloat() + wobble))
+            // the bands also bow: each column is offset a little vertically
+            val shift = h * 0.05f * sin(u * 1.2f * PI.toFloat() - wobble)
+            val start = -(drift * period) + shift
+            drawRect(
+                Brush.verticalGradient(
+                    0f to c.copy(alpha = 0f),
+                    0.5f to c.copy(alpha = peak),
+                    1f to c.copy(alpha = 0f),
+                    startY = start, endY = start + period, tileMode = TileMode.Repeated,
+                ),
+                topLeft = Offset(x0, 0f),
+                size = Size(x1 - x0, h),
+            )
         }
     }
-}
-
-/** One soft horizontal band centred at [y]: transparent → color → transparent. */
-private fun DrawScope.band(c: Color, y: Float, thick: Float, alpha: Float) {
-    if (alpha <= 0f) return
-    drawRect(
-        Brush.verticalGradient(listOf(c.copy(alpha = 0f), c.copy(alpha = alpha), c.copy(alpha = 0f)), startY = y - thick, endY = y + thick),
-        topLeft = Offset(0f, y - thick), size = Size(size.width, thick * 2),
-    )
 }

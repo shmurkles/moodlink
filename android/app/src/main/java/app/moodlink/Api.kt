@@ -45,6 +45,11 @@ data class MonthStats(
     val current: Latest?,
 )
 
+/** Fires when the server rejects our session (expired or revoked), so the UI can go back to login. */
+object AuthEvents {
+    val lost = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+}
+
 /** Thin PocketBase client. All calls are suspend + run on IO. */
 class Api(private val s: Session) {
 
@@ -66,6 +71,11 @@ class Api(private val s: Session) {
                 .build()
             http.newCall(req).execute().use { r ->
                 val txt = r.body?.string().orEmpty()
+                if (r.code == 401 && s.token.isNotEmpty()) {
+                    // session expired or was revoked: forget it (email and server stay filled in)
+                    s.token = ""
+                    AuthEvents.lost.tryEmit(Unit)
+                }
                 if (!r.isSuccessful) {
                     val msg = runCatching { JSONObject(txt).optString("message") }.getOrNull()
                     throw ApiError(r.code, msg?.ifBlank { null } ?: "HTTP ${r.code}")
@@ -89,11 +99,28 @@ class Api(private val s: Session) {
         return res.getString("otpId")
     }
 
+    /**
+     * Swap the session token for a fresh one. PocketBase tokens expire after a while (7 days by default);
+     * renewing whenever the app opens, and from the background worker, keeps her signed in indefinitely.
+     */
+    suspend fun refreshAuth() {
+        val res = JSONObject(call("POST", "/api/collections/users/auth-refresh", JSONObject()))
+        s.token = res.getString("token")
+        s.authRefreshedAt = System.currentTimeMillis()
+    }
+
+    /** Renew at most every [everyMs]; network errors are ignored (a 401 still logs out). */
+    suspend fun refreshAuthIfDue(everyMs: Long = 12 * 3600_000L) {
+        if (!s.loggedIn || System.currentTimeMillis() - s.authRefreshedAt < everyMs) return
+        runCatching { refreshAuth() }
+    }
+
     suspend fun finishLogin(otpId: String, code: String) {
         val res = JSONObject(call("POST", "/api/collections/users/auth-with-otp",
             JSONObject().put("otpId", otpId).put("password", code.trim())))
         val rec = res.getJSONObject("record")
         s.token = res.getString("token")
+        s.authRefreshedAt = System.currentTimeMillis()
         s.userId = rec.getString("id")
         s.email = rec.optString("email")
         s.role = rec.optString("role")
