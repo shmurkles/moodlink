@@ -19,3 +19,8 @@ node_modules/
 # OS
 .DS_Store
 Thumbs.db
+
+# Release signing key + its passwords (back these up privately; never commit)
+android/signing/
+# Built release APKs to send around
+releases/

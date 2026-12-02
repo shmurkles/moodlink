@@ -156,6 +156,29 @@ other phone signed in as **observer**. Long-press the home screen → Widgets �
 
 Without Firebase the observer widget still refreshes every 30 minutes and whenever the app is opened.
 
+## Sending the app to phones
+
+For a couple of people the simplest route is a signed APK sent by hand (message, email, Drive) and installed over
+the old one for updates:
+
+```powershell
+.elease.ps1
+```
+
+It bumps `android/version.properties` (Android only installs a higher `versionCode` over the old app), builds a
+release APK signed with the release key, and puts it in `releases/moodlink-<version>.apk`. Commit
+`version.properties` afterwards.
+
+- **The release key** is `android/signing/moodlink-release.jks` plus `keystore.properties` (its passwords). Both are
+  git-ignored. **Back up that folder privately.** Every update has to be signed with this key, or phones refuse to
+  install it over the existing app (the only way out is uninstalling, which just means logging in again; moods are
+  on the server).
+- **On each phone, the first time:** open the APK, allow "install unknown apps" for the app you opened it from, and
+  if Play Protect warns about an unknown developer, choose *More details → Install anyway*. Open the app once so it
+  registers for reminders.
+- Debug builds (`gradlew assembleDebug`, the emulators) use a different key, so a release APK won't install over a
+  debug one without uninstalling first.
+
 ---
 
 ## Connections to make later
