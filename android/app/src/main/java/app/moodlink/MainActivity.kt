@@ -552,60 +552,87 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
     }
     LaunchedEffect(Unit) { reload() }
 
-    Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Checking in", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+    // Same look as the tracker's screen: rising bands in her current mood's color (her 24h color if she
+    // hasn't logged anything), a bold title, flat rounded panels, and a top-down fade-in on open.
+    val intro = remember { Animatable(0f) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> scope.launch { intro.snapTo(0f) }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> scope.launch { intro.animateTo(1f, tween(1400, easing = LinearEasing)) }
+                else -> {}
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
+    fun Modifier.reveal(i: Int) = graphicsLayer {
+        val a = ((intro.value * 1400f - i * 120f) / 500f).coerceIn(0f, 1f)
+        alpha = a; translationY = (1f - a) * rise
+    }
+    val current = list.firstOrNull()?.latest?.mood
+
+    Box(Modifier.fillMaxSize()) {
+    MoodWaves(current?.color ?: LocalDayColor.current, 0f, Modifier.matchParentSize().reveal(0))
+    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(36.dp))
+        Text("Checking in", Modifier.reveal(1), fontSize = 28.sp, fontWeight = FontWeight.Bold)
         list.forEach { w ->
             val m = w.latest?.mood
-            ElevatedCard(
-                Modifier.fillMaxWidth().clickable { onStats(w.id) },
-                // white card; the strip is her current mood. Accents around it use her 24h day color (the theme).
-                colors = CardDefaults.elevatedCardColors(containerColor = Color.White),
+            // white card; the strip is her current mood. Accents around it use her 24h day color (the theme).
+            Row(
+                Modifier.reveal(2).fillMaxWidth().height(IntrinsicSize.Min).clip(RoundedCornerShape(18.dp))
+                    .background(Color.White).clickable { onStats(w.id) },
             ) {
-                Row(Modifier.height(IntrinsicSize.Min)) {
-                    Box(Modifier.width(14.dp).fillMaxHeight().background(m?.color ?: Color(0xFFE0E0E0)))
-                    Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(w.name, fontSize = 14.sp, color = Color.Gray)
-                        Text(m?.label ?: "No check-ins yet", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-                        // how she feels, then body symptoms on their own grey pill
-                        val feel = moodTagsText(w.latest?.tags.orEmpty())
-                        if (feel.isNotEmpty()) Text(feel)
-                        val body = bodyTagsText(w.latest?.tags.orEmpty())
-                        if (body.isNotEmpty()) Text("body: $body", Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFEEEEEE)).padding(horizontal = 8.dp, vertical = 2.dp),
-                            fontSize = 13.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = Color(0xFF555555))
-                        val note = w.latest?.note.orEmpty()
-                        if (note.isNotBlank()) Text("\"$note\"", fontSize = 13.sp)
-                        if (m != null) Text("since ${relativeTime(w.latest?.at.orEmpty())}", fontSize = 12.sp, color = Color.Gray)
-                    }
-                    Text("Stats ›", Modifier.align(Alignment.CenterVertically).padding(end = 16.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                Box(Modifier.width(14.dp).fillMaxHeight().background(m?.color ?: Color(0xFFE0E0E0)))
+                Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(w.name, fontSize = 14.sp, color = Color.Gray)
+                    Text(m?.label ?: "No check-ins yet", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    // how she feels, then body symptoms on their own pill in her mood's tint
+                    val feel = moodTagsText(w.latest?.tags.orEmpty())
+                    if (feel.isNotEmpty()) Text(feel)
+                    val body = bodyTagsText(w.latest?.tags.orEmpty())
+                    if (body.isNotEmpty()) Text("body: $body", Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp))
+                        .background(if (m != null) lerp(Color.White, m.color, 0.18f) else Color(0xFFEEEEEE)).padding(horizontal = 8.dp, vertical = 2.dp),
+                        fontSize = 13.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = Color(0xFF555555))
+                    val note = w.latest?.note.orEmpty()
+                    if (note.isNotBlank()) Text("\"$note\"", fontSize = 13.sp)
+                    if (m != null) Text("since ${relativeTime(w.latest?.at.orEmpty())}", fontSize = 12.sp, color = Color.Gray)
                 }
             }
             // Reminder: sends her phone a push asking her to update her mood (one per minute at most).
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(1.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Reminder", fontWeight = FontWeight.SemiBold)
-                    Text("Send ${w.name} a notification asking for a mood update.", fontSize = 14.sp, color = Color.Gray)
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                val result = try { api.nudge(w.id, "update"); "Reminder sent" }
-                                catch (e: Exception) { e.message ?: "Couldn't send" }
-                                nudgeStatus = nudgeStatus + (w.id to result)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Send a reminder") }
-                    nudgeStatus[w.id]?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
-                }
+            Column(
+                Modifier.reveal(3).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(lerp(Color.White, m?.color ?: Color(0xFFBDBDBD), 0.10f)).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Reminder", fontWeight = FontWeight.Medium)
+                Text("Send ${w.name} a notification asking for a mood update.", fontSize = 14.sp, color = Color(0xFF616161))
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val result = try { api.nudge(w.id, "update"); "Reminder sent" }
+                            catch (e: Exception) { e.message ?: "Couldn't send" }
+                            nudgeStatus = nudgeStatus + (w.id to result)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                ) { Text("Send a reminder", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+                nudgeStatus[w.id]?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
             }
+            HorizontalDivider(Modifier.reveal(4))
+            Button(onClick = { onStats(w.id) }, modifier = Modifier.reveal(4).fillMaxWidth()) { Text("Stats") }
         }
 
         // An observer follows one person: the code box only shows until they've connected.
         if (loaded && list.isEmpty()) {
-            Text("Enter the invite code from the person you're checking in on")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(code, { code = it.uppercase().take(6) }, singleLine = true, modifier = Modifier.weight(1f))
+            Text("Enter the invite code from the person you're checking in on", Modifier.reveal(2))
+            Row(Modifier.reveal(2), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(code, { code = it.uppercase().take(6) }, singleLine = true, modifier = Modifier.weight(1f),
+                    colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White))
                 Spacer(Modifier.width(8.dp))
                 Button(onClick = {
                     scope.launch {
@@ -616,6 +643,7 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
             }
         }
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-        TextButton(onClick = onLogout) { Text("Log out") }
+        TextButton(onClick = onLogout, modifier = Modifier.reveal(5)) { Text("Log out") }
+    }
     }
 }
