@@ -102,7 +102,10 @@ private fun App(s: Session, api: Api) {
         val now = java.time.Instant.now()
         val from = now.minus(java.time.Duration.ofHours(24))
         runCatching { api.entries(who, from, now) }
-            .onSuccess { dayColor = averageColor(spans(it, from, now, now)) }
+            .onSuccess {
+                dayColor = averageColor(spans(it, from, now, now))
+                android.util.Log.i("Moodlink", "day color: who=$who entries=${it.size} color=$dayColor")
+            }
             .onFailure { android.util.Log.w("Moodlink", "day color failed", it) }
     }
 
@@ -437,24 +440,23 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
         Text("Checking in", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
         list.forEach { w ->
             val m = w.latest?.mood
-            val color = m?.color ?: Color(0xFFE0E0E0)
-            val on = m?.onColor() ?: Color(0xFF1F1F1F)
             ElevatedCard(
                 Modifier.fillMaxWidth().clickable { onStats(w.id) },
-                // the card is her current mood, filled like her selected tile; the day color stays on the controls
-                colors = CardDefaults.elevatedCardColors(containerColor = color, contentColor = on),
+                // white card; the strip is her current mood. Accents around it use her 24h day color (the theme).
+                colors = CardDefaults.elevatedCardColors(containerColor = Color.White),
             ) {
                 Row(Modifier.height(IntrinsicSize.Min)) {
-                    Column(Modifier.weight(1f).padding(18.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(w.name, fontSize = 14.sp, color = on.copy(alpha = 0.75f))
+                    Box(Modifier.width(14.dp).fillMaxHeight().background(m?.color ?: Color(0xFFE0E0E0)))
+                    Column(Modifier.weight(1f).padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(w.name, fontSize = 14.sp, color = Color.Gray)
                         Text(m?.label ?: "No check-ins yet", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                         val tagLine = tagsText(w.latest?.tags.orEmpty())
                         if (tagLine.isNotEmpty()) Text(tagLine)
                         val note = w.latest?.note.orEmpty()
                         if (note.isNotBlank()) Text("\"$note\"", fontSize = 13.sp)
-                        if (m != null) Text("since ${relativeTime(w.latest?.at.orEmpty())}", fontSize = 12.sp, color = on.copy(alpha = 0.75f))
+                        if (m != null) Text("since ${relativeTime(w.latest?.at.orEmpty())}", fontSize = 12.sp, color = Color.Gray)
                     }
-                    Text("Stats ›", Modifier.align(Alignment.CenterVertically).padding(end = 16.dp), fontWeight = FontWeight.Medium)
+                    Text("Stats ›", Modifier.align(Alignment.CenterVertically).padding(end = 16.dp), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                 }
             }
             // Nudge: one tap sends the tracker a gentle notification.
