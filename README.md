@@ -23,7 +23,7 @@ Six color moods, one tap to set. There are **no scores**, because moods aren't o
 | Irritable | `#E53935` red | frustrated, snappy, angry, impatient, touchy, everyone's annoying |
 | Drained | `#90A4AE` blue-grey | tired, foggy, can't focus, sleepy, achey |
 
-**Body** tags, separate from mood: cramps, bloating, tender breasts, headache, cravings, poor sleep, low libido.
+**Body** tags, separate from mood: nausea, cramping, bloating, headaches.
 
 Tapping a tile logs the mood right away (from the widget too). In the app, a panel under the grid offers that mood's
 tags, body tags and a note. Every tap saves, and there's no extra screen. The mood and time of an entry can't be edited

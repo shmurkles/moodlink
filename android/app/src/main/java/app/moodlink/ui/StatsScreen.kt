@@ -17,14 +17,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.moodlink.Api
+import app.moodlink.BODY_TAGS
 import app.moodlink.DayStat
+import app.moodlink.Entry
 import app.moodlink.Mood
 import app.moodlink.MonthStats
 import app.moodlink.moodOfTag
@@ -32,29 +32,37 @@ import app.moodlink.tagLabel
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
-private val EMPTY = Color(0xFFE6E6E6)
-private val FUTURE = Color(0xFFF5F5F5)
-
 /**
- * Month view, no scores:
- *  - donut of time in each color mood
+ * Month view (tracker and observers), no scores:
+ *  - Moods / Details toggle: time in each color mood, or time in each detail tag
  *  - one small donut per week (Mon–Sun)
- *  - calendar where each day is split into color bands by time spent
- *  - most-used tags
+ *  - calendar where each day is split into color bands by time spent; tap a day for its check-ins
+ *  - most-used details
  */
 @Composable
 fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
+    val zone = remember { ZoneId.systemDefault() }
     var month by remember { mutableStateOf(YearMonth.now()) }
     var stats by remember { mutableStateOf<MonthStats?>(null) }
     var error by remember { mutableStateOf("") }
-    var selectedDay by remember { mutableStateOf<DayStat?>(null) }
+    var showDetails by remember { mutableStateOf(false) }
+    var selectedDay by remember { mutableStateOf<LocalDate?>(null) }
+    var dayEntries by remember { mutableStateOf<List<Entry>?>(null) }
 
     LaunchedEffect(month) {
         stats = null; error = ""; selectedDay = null
         try { stats = api.stats(trackerId, month) } catch (e: Exception) { error = e.message ?: "Failed to load" }
+    }
+    LaunchedEffect(selectedDay) {
+        dayEntries = null
+        val d = selectedDay ?: return@LaunchedEffect
+        dayEntries = runCatching {
+            api.entries(trackerId, d.atStartOfDay(zone).toInstant(), d.plusDays(1).atStartOfDay(zone).toInstant())
+        }.getOrNull()
     }
 
     Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -71,25 +79,22 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
 
         Text(st.trackerName, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
 
-        // ---- Month ------------------------------------------------------------------
+        // ---- Month summary: Moods / Details -------------------------------------------
         if (st.loggedMinutes == 0) {
             Text("No moods logged this month.")
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Donut(st.totalsMinutes, 150.dp, center = hours(st.loggedMinutes))
-                Spacer(Modifier.width(16.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Mood.entries.filter { (st.totalsMinutes[it] ?: 0) > 0 }
-                        .sortedByDescending { st.totalsMinutes[it] }
-                        .forEach { m ->
-                            val mins = st.totalsMinutes[m] ?: 0
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(12.dp).clip(CircleShape).background(m.color))
-                                Spacer(Modifier.width(8.dp))
-                                Text("${m.label}  ${pct(mins, st.loggedMinutes)} · ${hours(mins)}", fontSize = 14.sp)
-                            }
-                        }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !showDetails, onClick = { showDetails = false }, label = { Text("Moods") })
+                FilterChip(selected = showDetails, onClick = { showDetails = true }, label = { Text("Details") })
+            }
+            if (!showDetails) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Donut(st.totalsMinutes, 150.dp, center = hours(st.loggedMinutes))
+                    Spacer(Modifier.width(16.dp))
+                    MoodLegendList(st.totalsMinutes)
                 }
+            } else {
+                TagTimeBars(st.tagMinutes, st.loggedMinutes)
             }
             if (st.unloggedMinutes > 0) {
                 Text("Before first check-in: ${hours(st.unloggedMinutes)}", fontSize = 12.sp, color = Color.Gray)
@@ -114,10 +119,13 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
         // ---- Calendar ---------------------------------------------------------------
         HorizontalDivider()
         Text("Day by day", fontWeight = FontWeight.SemiBold)
-        Calendar(month, st.days) { selectedDay = it }
+        Calendar(month, st.days, selectedDay) { selectedDay = LocalDate.parse(it.date) }
         Legend()
 
-        selectedDay?.let { d -> DayDetail(d) }
+        selectedDay?.let { d ->
+            val list = dayEntries
+            if (list == null) CircularProgressIndicator() else DayEntries(d, list, zone)
+        }
 
         // ---- Tags -------------------------------------------------------------------
         if (st.tagCounts.isNotEmpty()) {
@@ -130,35 +138,43 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
 
 // ---------------------------------------------------------------------------------------
 
+/** Time spent with each detail tag, as bars colored by the tag's mood (body tags grey). */
 @Composable
-private fun Donut(values: Map<Mood, Int>, size: Dp, center: String? = null) {
-    val total = values.values.sum().coerceAtLeast(1)
-    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val stroke = this.size.minDimension * 0.22f
-            val arc = Size(this.size.minDimension - stroke, this.size.minDimension - stroke)
-            val tl = Offset(stroke / 2, stroke / 2)
-            var start = -90f
-            Mood.entries.forEach { m ->
-                val v = values[m] ?: 0
-                if (v == 0) return@forEach
-                val sweep = 360f * v / total
-                drawArc(m.color, start, sweep, useCenter = false, topLeft = tl, size = arc, style = Stroke(stroke))
-                start += sweep
+private fun TagTimeBars(tagMinutes: Map<String, Int>, loggedMinutes: Int) {
+    if (tagMinutes.isEmpty()) {
+        Text("No details added this month. Tap a tag under your mood to add one.", color = Color.Gray, fontSize = 14.sp)
+        return
+    }
+    val max = tagMinutes.values.max().coerceAtLeast(1)
+    val bodyKeys = BODY_TAGS.map { it.key }.toSet()
+    val (body, feelings) = tagMinutes.entries.sortedByDescending { it.value }.partition { it.key in bodyKeys }
+
+    @Composable
+    fun bar(key: String, mins: Int) {
+        val c = moodOfTag(key)?.color ?: Color(0xFF78909C)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tagLabel(key), Modifier.width(120.dp), fontSize = 14.sp)
+            Box(Modifier.weight(1f).height(14.dp)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(mins.toFloat() / max).clip(RoundedCornerShape(4.dp)).background(c))
             }
+            Text("${hours(mins)} · ${pct(mins, loggedMinutes)}", Modifier.width(92.dp), fontSize = 12.sp,
+                color = Color.Gray, textAlign = TextAlign.End)
         }
-        if (center != null) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(center, fontWeight = FontWeight.Bold)
-                Text("logged", fontSize = 11.sp, color = Color.Gray)
-            }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        feelings.forEach { (k, v) -> bar(k, v) }
+        if (body.isNotEmpty()) {
+            Text("Body", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+            body.forEach { (k, v) -> bar(k, v) }
         }
+        Text("% = share of logged time that detail was on", fontSize = 11.sp, color = Color.Gray)
     }
 }
 
 /** Monday-first month grid. Each day is split top-to-bottom into bands sized by time in each mood. */
 @Composable
-private fun Calendar(month: YearMonth, days: List<DayStat>, onPick: (DayStat) -> Unit) {
+private fun Calendar(month: YearMonth, days: List<DayStat>, selected: LocalDate?, onPick: (DayStat) -> Unit) {
     val offset = month.atDay(1).dayOfWeek.value - 1
     val today = LocalDate.now()
     val cells: List<DayStat?> = List(offset) { null } + days
@@ -174,7 +190,9 @@ private fun Calendar(month: YearMonth, days: List<DayStat>, onPick: (DayStat) ->
                     val d = week.getOrNull(i)
                     Box(Modifier.weight(1f).aspectRatio(1f)) {
                         if (d != null) {
-                            val future = LocalDate.parse(d.date).isAfter(today)
+                            val date = LocalDate.parse(d.date)
+                            val future = date.isAfter(today)
+                            val isSel = date == selected
                             Box(
                                 Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp))
                                     .background(if (future) FUTURE else EMPTY)
@@ -185,11 +203,12 @@ private fun Calendar(month: YearMonth, days: List<DayStat>, onPick: (DayStat) ->
                             ) {
                                 if (d.loggedMinutes > 0) DayBands(d)
                                 Text(
-                                    d.date.takeLast(2).trimStart('0'),
+                                    date.dayOfMonth.toString(),
                                     Modifier.align(Alignment.TopStart).padding(3.dp)
-                                        .clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.75f))
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (isSel) Color(0xFF1F1F1F) else Color.White.copy(alpha = 0.75f))
                                         .padding(horizontal = 3.dp),
-                                    fontSize = 10.sp, color = Color(0xFF424242),
+                                    fontSize = 10.sp, color = if (isSel) Color.White else Color(0xFF424242),
                                 )
                             }
                         }
@@ -215,26 +234,6 @@ private fun DayBands(d: DayStat) {
     }
 }
 
-@Composable
-private fun DayDetail(d: DayStat) {
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val date = LocalDate.parse(d.date)
-            Text("${date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())}, ${date.dayOfMonth}",
-                fontWeight = FontWeight.SemiBold)
-            if (d.loggedMinutes == 0) Text("No data")
-            Mood.entries.filter { (d.perMood[it] ?: 0) > 0 }.sortedByDescending { d.perMood[it] }.forEach { m ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(m.color))
-                    Spacer(Modifier.width(6.dp))
-                    Text("${m.label} · ${hours(d.perMood[m] ?: 0)}", fontSize = 14.sp)
-                }
-            }
-            if (d.checkins > 0) Text("${d.checkins} check-in${if (d.checkins == 1) "" else "s"}", fontSize = 12.sp, color = Color.Gray)
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Legend() {
@@ -244,21 +243,6 @@ private fun Legend() {
                 Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(m.color))
                 Text(" ${m.label}", fontSize = 10.sp, color = Color.Gray)
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TagCloud(counts: Map<String, Int>) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        counts.entries.sortedByDescending { it.value }.take(15).forEach { (k, n) ->
-            val c = moodOfTag(k)?.color ?: Color(0xFF78909C)
-            Text(
-                "${tagLabel(k)} ×$n",
-                Modifier.clip(RoundedCornerShape(50)).background(c.copy(alpha = 0.22f)).padding(horizontal = 10.dp, vertical = 5.dp),
-                fontSize = 13.sp,
-            )
         }
     }
 }
@@ -282,6 +266,3 @@ private fun weeksOf(month: YearMonth, days: List<DayStat>): List<WeekSum> {
     }
     return out
 }
-
-private fun hours(mins: Int) = if (mins < 60) "${mins}m" else "%.1fh".format(mins / 60.0)
-private fun pct(part: Int, total: Int) = if (total == 0) "0%" else "%.0f%%".format(100.0 * part / total)

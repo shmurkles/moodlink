@@ -78,6 +78,7 @@ function computeStats(app, tracker, monthStr, nowMs) {
   const totals = {};
   MOODS.forEach((k) => (totals[k] = 0));
   const tagCounts = {};
+  const tagMs = {}; // time each tag was on the active mood
   const days = [];
   for (let i = 0; i < nDays; i++) days.push({ logged: 0, checkins: 0, perMood: {} });
 
@@ -94,6 +95,7 @@ function computeStats(app, tracker, monthStr, nowMs) {
 
     let s = Math.max(start, monthStart);
     const e = Math.min(next, windowEnd);
+    if (s < e) tagsOf(entries[i]).forEach((t) => (tagMs[t] = (tagMs[t] || 0) + (e - s)));
     while (s < e) {
       const idx = Math.floor((s - monthStart) / DAY_MS);
       const segEnd = Math.min(e, monthStart + (idx + 1) * DAY_MS);
@@ -138,6 +140,7 @@ function computeStats(app, tracker, monthStr, nowMs) {
     loggedMinutes: toMin(loggedTotal),
     unloggedMinutes: toMin(Math.max(0, elapsed - loggedTotal)),
     tagCounts: tagCounts,
+    tagMinutes: Object.keys(tagMs).reduce((o, k) => { o[k] = toMin(tagMs[k]); return o; }, {}),
     days: outDays,
     current: latestEntry(app, tracker.id),
   };

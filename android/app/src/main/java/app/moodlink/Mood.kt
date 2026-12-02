@@ -43,9 +43,7 @@ enum class Mood(val key: String, val label: String, val color: Color, val tags: 
 
 /** Physical symptoms, separate from mood. */
 val BODY_TAGS = listOf(
-    Tag("cramps", "cramps"), Tag("bloating", "bloating"), Tag("breast_tender", "tender breasts"),
-    Tag("headache", "headache"), Tag("cravings", "cravings"), Tag("poor_sleep", "poor sleep"),
-    Tag("low_libido", "low libido"),
+    Tag("nausea", "nausea"), Tag("cramps", "cramping"), Tag("bloating", "bloating"), Tag("headache", "headaches"),
 )
 
 private val ALL_TAGS: Map<String, Tag> =

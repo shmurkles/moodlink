@@ -61,6 +61,8 @@ const eq = (label, got, want) => {
   eq("A Nov3 anxious 10h + bright 14h", d(3).perMoodMinutes, { anxious: 600, bright: 840 });
   eq("A Nov30 bright carries to end", [d(30).perMoodMinutes, d(30).dominant], [{ bright: 1440 }, "bright"]);
   eq("A tag counts (Oct 'sad' excluded)", s.tagCounts, { cozy: 2, overwhelmed: 1, cramps: 1, giddy: 1 });
+  // time per tag: sad 8h (carried in), cozy 12h + 662h, overwhelmed/cramps 38h, giddy 662h
+  eq("A tag minutes", s.tagMinutes, { sad: 480, cozy: 720 + 39720, overwhelmed: 2280, cramps: 2280, giddy: 39720 });
   eq("A no scores in output", ["score", "bad"].some((k) => k in d(1)) || "badDays" in s, false);
   eq("A 30 days", s.days.length, 30);
 }

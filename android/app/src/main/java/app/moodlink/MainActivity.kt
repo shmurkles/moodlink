@@ -20,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -30,6 +32,7 @@ import app.moodlink.push.PushService
 import app.moodlink.ui.StatsScreen
 import app.moodlink.widget.ObserverWidget
 import app.moodlink.widget.TrackerWidget
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -154,7 +157,7 @@ private fun RoleScreen(api: Api, onDone: () -> Unit) {
 
 /** 2 x 3 grid of big color tiles. One tap = mood set. */
 @Composable
-fun MoodGrid(selected: Mood?, onPick: (Mood) -> Unit) {
+fun MoodGrid(selected: Mood?, selectedSince: String = "", onPick: (Mood) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Mood.entries.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -167,8 +170,14 @@ fun MoodGrid(selected: Mood?, onPick: (Mood) -> Unit) {
                             .clickable { onPick(m) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(m.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
-                            color = if (isSel) m.onColor() else Color(0xFF1F1F1F))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(m.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                                color = if (isSel) m.onColor() else Color(0xFF1F1F1F))
+                            // how long the current mood has been set, shown only on the selected tile
+                            if (isSel && selectedSince.isNotEmpty()) {
+                                Text(selectedSince, fontSize = 12.sp, color = m.onColor().copy(alpha = 0.75f))
+                            }
+                        }
                     }
                 }
             }
@@ -191,23 +200,32 @@ fun TagChips(tags: List<Tag>, selected: Set<String>, accent: Color, onToggle: (S
     }
 }
 
+/** Save feedback under the mood grid: "Saving…" -> "✓ Bright saved" (fades) or an error that stays. */
+private data class SaveStatus(val text: String, val ok: Boolean, val done: Boolean)
+
 @Composable
 private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val haptic = LocalHapticFeedback.current
     fun savedTags() = s.myTags.split(',').filter { it.isNotBlank() }.toSet()
 
     var current by remember { mutableStateOf(Mood.of(s.myMood)) }
     var tags by remember { mutableStateOf(savedTags()) }
     var note by remember { mutableStateOf(s.myNote) }
     var showBody by remember { mutableStateOf(tags.any { t -> BODY_TAGS.any { it.key == t } }) }
+    var showNote by remember { mutableStateOf(s.myNote.isNotBlank()) }
     var invite by remember { mutableStateOf("") }
-    var msg by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<SaveStatus?>(null) }
 
     // Pick up moods set from the widget / another device.
     LaunchedEffect(Unit) {
         runCatching { api.refreshMyMood() }
         current = Mood.of(s.myMood); tags = savedTags(); note = s.myNote
+    }
+    // Success messages fade after a few seconds; errors stay until the next try.
+    LaunchedEffect(status) {
+        if (status?.ok == true && status?.done == true) { delay(3000); status = null }
     }
 
     suspend fun refreshSurfaces() {
@@ -215,22 +233,43 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
         MoodNotifier.refresh(ctx)
     }
     fun saveDetails() = scope.launch {
-        try { api.updateDetails(tags.toList(), note); msg = ""; refreshSurfaces() }
-        catch (e: Exception) { msg = e.message ?: "Couldn't save" }
+        status = SaveStatus("Saving…", ok = true, done = false)
+        try {
+            api.updateDetails(tags.toList(), note)
+            status = SaveStatus("✓ Details saved", ok = true, done = true)
+            refreshSurfaces()
+        } catch (e: Exception) {
+            status = SaveStatus("Not saved: ${e.message ?: "network error"}", ok = false, done = true)
+        }
     }
 
     Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("How are you?", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-        current?.let { Text("${it.label} · set ${relativeTime(s.myMoodAt)}", color = Color.Gray) }
 
-        MoodGrid(current) { m ->
+        MoodGrid(current, relativeTime(s.myMoodAt)) { m ->
             scope.launch {
+                status = SaveStatus("Saving…", ok = true, done = false)
                 try {
                     api.logMood(m)
-                    current = m; tags = emptySet(); note = ""; msg = ""
+                    current = m; tags = emptySet(); note = ""
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    status = SaveStatus("✓ ${m.label} saved", ok = true, done = true)
                     refreshSurfaces()
-                } catch (e: Exception) { msg = e.message ?: "Failed" }
+                } catch (e: Exception) {
+                    status = SaveStatus("Not saved: ${e.message ?: "network error"}", ok = false, done = true)
+                }
             }
+        }
+
+        status?.let { st ->
+            Text(
+                st.text,
+                Modifier.clip(RoundedCornerShape(50))
+                    .background(if (st.ok) Color(0xFFE8F5E9) else Color(0xFFFFEBEE))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                color = if (st.ok) Color(0xFF2E7D32) else Color(0xFFC62828),
+                fontWeight = FontWeight.Medium,
+            )
         }
 
         // Optional detail for the current mood. Every chip tap saves immediately.
@@ -245,12 +284,19 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
                     Text(if (showBody) "Body ▴" else "Body ▾")
                 }
                 if (showBody) TagChips(BODY_TAGS, tags, Color(0xFF78909C)) { k -> tags = if (k in tags) tags - k else tags + k; saveDetails() }
-                OutlinedTextField(note, { note = it.take(280) }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
-                if (note != s.myNote) TextButton(onClick = { saveDetails() }) { Text("Save note") }
+                TextButton(onClick = { showNote = !showNote }, contentPadding = PaddingValues(0.dp)) {
+                    Text(when {
+                        showNote -> "− Custom"
+                        note.isNotBlank() -> "+ Custom: “${note.take(24)}${if (note.length > 24) "…" else ""}”"
+                        else -> "+ Custom"
+                    })
+                }
+                if (showNote) {
+                    OutlinedTextField(note, { note = it.take(280) }, placeholder = { Text("Write your own…") }, modifier = Modifier.fillMaxWidth())
+                    if (note != s.myNote) TextButton(onClick = { saveDetails() }) { Text("Save note") }
+                }
             }
         }
-        if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error)
-
         HorizontalDivider()
         Button(onClick = onStats, modifier = Modifier.fillMaxWidth()) { Text("My stats") }
         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {

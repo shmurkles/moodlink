@@ -20,6 +20,8 @@ class ApiError(val code: Int, message: String) : Exception(message)
 // ---- response models -------------------------------------------------------
 
 data class Latest(val mood: Mood?, val tags: List<String>, val note: String, val at: String)
+/** One check-in. */
+data class Entry(val id: String, val mood: Mood, val tags: List<String>, val note: String, val at: Instant)
 data class Watched(val id: String, val name: String, val latest: Latest?)
 data class DayStat(
     val date: String,
@@ -37,6 +39,8 @@ data class MonthStats(
     val unloggedMinutes: Int,
     /** tag key -> number of check-ins it was used on */
     val tagCounts: Map<String, Int>,
+    /** tag key -> minutes it was on the active mood */
+    val tagMinutes: Map<String, Int>,
     val days: List<DayStat>,
     val current: Latest?,
 )
@@ -184,6 +188,7 @@ class Api(private val s: Session) {
         val totals = o.getJSONObject("totalsMinutes")
         val days = o.getJSONArray("days")
         val tags = o.optJSONObject("tagCounts") ?: JSONObject()
+        val tagMins = o.optJSONObject("tagMinutes") ?: JSONObject()
         return MonthStats(
             trackerName = o.getJSONObject("tracker").optString("name"),
             month = o.getString("month"),
@@ -191,6 +196,7 @@ class Api(private val s: Session) {
             loggedMinutes = o.optInt("loggedMinutes"),
             unloggedMinutes = o.optInt("unloggedMinutes"),
             tagCounts = tags.keys().asSequence().associateWith { tags.optInt(it) },
+            tagMinutes = tagMins.keys().asSequence().associateWith { tagMins.optInt(it) },
             days = (0 until days.length()).map { i ->
                 val d = days.getJSONObject(i)
                 val pm = d.optJSONObject("perMoodMinutes") ?: JSONObject()
@@ -205,6 +211,35 @@ class Api(private val s: Session) {
             current = parseLatest(o.optJSONObject("current")),
         )
     }
+
+    /**
+     * Check-ins in [from, to), plus the last one before [from] (the mood already in effect when the range starts).
+     * Works for the tracker and their observers (server list rule).
+     */
+    suspend fun entries(trackerId: String, from: Instant, to: Instant): List<Entry> {
+        val f = pbTime(from)
+        val t = pbTime(to)
+        val before = listEntries("user = '$trackerId' && created < '$f'", "-created", 1)
+        val inRange = listEntries("user = '$trackerId' && created >= '$f' && created < '$t'", "created", 500)
+        return before + inRange
+    }
+
+    private suspend fun listEntries(filter: String, sort: String, perPage: Int): List<Entry> {
+        val res = JSONObject(call("GET", "/api/collections/mood_entries/records", query = mapOf(
+            "filter" to filter, "sort" to sort, "perPage" to perPage.toString(), "skipTotal" to "1",
+        )))
+        val items = res.optJSONArray("items") ?: return emptyList()
+        return (0 until items.length()).mapNotNull { i ->
+            val o = items.getJSONObject(i)
+            val mood = Mood.of(o.optString("mood")) ?: return@mapNotNull null
+            val at = runCatching { Instant.parse(o.optString("created").replace(' ', 'T')) }.getOrNull() ?: return@mapNotNull null
+            Entry(o.optString("id"), mood, o.optJSONArray("tags").toStringList(), o.optString("note"), at)
+        }
+    }
+
+    /** PocketBase stores "2026-12-01 06:00:00.000Z"; filters compare as text, so match the format exactly. */
+    private fun pbTime(i: Instant): String =
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS'Z'").withZone(java.time.ZoneOffset.UTC).format(i)
 
     suspend fun registerDevice(fcmToken: String) {
         call("POST", "/api/mood/device", JSONObject().put("token", fcmToken))
