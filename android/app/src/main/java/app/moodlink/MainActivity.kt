@@ -8,6 +8,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -301,12 +307,25 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
     var error by remember { mutableStateOf("") }
     val burst = remember { Animatable(0f) }
 
-    fun loadSaved() {
+    /** [select] keeps the saved mood highlighted (right after Submit); opening the app starts with nothing picked. */
+    fun loadSaved(select: Boolean) {
         savedMood = Mood.of(s.myMood); savedTags = savedTagSet(); savedNote = s.myNote; savedAt = s.myMoodAt
-        mood = savedMood; tags = savedTags; note = savedNote
+        mood = if (select) savedMood else null; tags = savedTags; note = savedNote
     }
-    // Pick up moods set from the widget / another device.
-    LaunchedEffect(Unit) { runCatching { api.refreshMyMood() }; loadSaved() }
+    // Every time the app comes to the front (first open, or back from sleep / another app): fresh start,
+    // nothing selected, and pick up moods set from the widget or another device.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_START && !saving) scope.launch {
+                loadSaved(select = false)
+                runCatching { api.refreshMyMood() }
+                if (mood == null) loadSaved(select = false)
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
 
     val dirty = mood != null && (mood != savedMood || tags != savedTags || note != savedNote)
 
@@ -316,7 +335,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
         try {
             if (m != savedMood) api.logMood(m)
             if (tags.isNotEmpty() || note.isNotBlank() || m == savedMood) api.updateDetails(tags.toList(), note)
-            loadSaved()
+            loadSaved(select = true)
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             TrackerWidget().updateAll(ctx)
             MoodNotifier.refresh(ctx)
@@ -331,7 +350,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
 
     Box(Modifier.fillMaxSize()) {
         // Bands of the mood's color rising from the Submit button; a brighter set goes out on submit.
-        MoodWaves(mood?.color, burst.value, Modifier.matchParentSize())
+        MoodWaves(mood?.color ?: savedMood?.color, burst.value, Modifier.matchParentSize())
 
         Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("How are you?", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
@@ -344,7 +363,15 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
                 }
             }
 
-            mood?.let { m ->
+            // Opens with a slide when a mood is tapped (and closes again when the app is reopened).
+            var lastMood by remember { mutableStateOf(mood) }
+            if (mood != null) lastMood = mood
+            val curve = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+            AnimatedVisibility(
+                visible = mood != null,
+                enter = expandVertically(tween(520, easing = curve), expandFrom = Alignment.Top) + fadeIn(tween(380, delayMillis = 80)),
+                exit = shrinkVertically(tween(360, easing = curve), shrinkTowards = Alignment.Top) + fadeOut(tween(200)),
+            ) { lastMood?.let { m ->
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(lerp(Color.White, m.color, 0.10f)).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -368,7 +395,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
                             colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White))
                     }
                 }
-            }
+            } }
 
             // Submit: colored + enabled when there are changes; afterwards it stays as a quiet "Submitted".
             val c = mood?.color ?: Color(0xFFBDBDBD)
@@ -402,6 +429,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
                 Text(
                     when {
                         saving -> "Submitting..."
+                        mood == null -> "Pick a mood"
                         dirty -> "Submit"
                         savedMood != null -> "Submitted"
                         else -> "Pick a mood"
