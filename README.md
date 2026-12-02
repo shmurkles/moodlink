@@ -26,11 +26,14 @@ Six color moods, one tap to set. There are **no scores**, because moods aren't o
 **Body** tags, separate from mood: nausea, cramping, bloating, headaches, horny. A "+ custom" chip at the end of
 the Body row opens a free-text note.
 
-On the widget, tapping a tile logs the mood right away. In the app, the tiles, tags and note are a draft until you
-press **Submit** (just above the divider). The button then reads "Submitted" until something changes. Switching mood
-clears that mood's sub-moods, but body tags and the note carry over. The background shows soft bands of the mood's
-color rising from the Submit button, and a brighter set goes out on each submit. The mood and time of an entry can't
-be edited afterwards, only its tags and note.
+On the widget, tapping a tile logs the mood right away. The tile lights up while it saves, then the widget shows
+"<Mood> logged" with an **Add a secondary mood?** button (opens the app on that mood to add sub-moods/body tags to
+the same entry) and **Dismiss** below it. The prompt clears itself after 30 minutes or when the app is opened.
+
+In the app, every open starts empty: nothing is selected and no sub-moods, body tags or note are kept from last time.
+The tiles, tags and note are a draft until you press **Submit**, and each Submit logs a new entry. The button then
+reads "Submitted" until something changes. Until a mood is picked the background is the last-24-hour average color;
+picking one blends it to that mood over a second. The screen fades in top to bottom on open.
 
 To change the set, edit these together: a new migration in `server/pocketbase/pb_migrations/` (allowed values),
 `MOODS` in `server/pocketbase/pb_hooks/utils.js`, and `android/.../Mood.kt`.
@@ -67,11 +70,14 @@ logging out, neither is offered.
 - Three views switch every chart on the page:
   - **Moods:** time in each of the six moods.
   - **Details:** time in each sub-mood. A check-in with several sub-moods splits its time evenly. Sub-moods are shades
-    of their mood's color, so you can tell which mood they belong to. Time with no sub-mood picked shows as a pale
-    "Mood (no detail)".
-  - **Body:** one bar per symptom, colored by the mood at the time.
-- **Month summary**, then **week by week** (one small donut per Monday–Sunday week), then a **calendar** where each
-  day is split top to bottom into color bands. Tap a day to see its 24-hour timeline and breakdown below.
+    of their mood's color, so you can tell which mood they belong to. Time with no sub-mood picked is one grey
+    "No detail" slice.
+  - **Body:** time with each symptom, split by the mood it came with. Each symptom is a shade of that mood's color,
+    the same way sub-moods are.
+- At the top, a **timeline** and summary for the month (by day). Tap a week donut to switch it to that week (by day),
+  or a calendar day for that day (by hour). "Show month" goes back.
+- Then **week by week** (one small donut per Monday–Sunday week) and a **calendar** where each day reads like a
+  vertical clock: 12am at the top, midnight at the bottom, colored in the order things happened.
 - The app computes these from the raw check-ins. The server's `/api/mood/stats` route is still there for other
   clients.
 - The stats math has a hand-checked test with a fake month (`node server/tests/stats_test.js`): carry-over from the
@@ -92,7 +98,7 @@ server/
     pb_hooks/main.pb.js     routes: stats, watching, invite, redeem, device, remove observer; push-on-create
     pb_hooks/utils.js       stats math + push call
   push-helper/              Node + firebase-admin; DRY RUN until a key is provided
-android/                    Kotlin, Compose, Glance widgets (tracker 3x3, observer 2x2)
+android/                    Kotlin, Compose, Glance widgets (tracker 2x3, observer 2x2)
 ```
 
 ## Run the server (on the homelab)

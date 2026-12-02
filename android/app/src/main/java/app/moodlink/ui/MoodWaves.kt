@@ -27,7 +27,7 @@ import kotlin.math.sin
  */
 @Composable
 fun MoodWaves(color: Color?, burst: Float, modifier: Modifier = Modifier) {
-    val c by animateColorAsState(color ?: Color(0xFFB0BEC5), tween(900), label = "waveColor")
+    val c by animateColorAsState(color ?: Color(0xFFB0BEC5), tween(1000), label = "waveColor")
     val tr = rememberInfiniteTransition(label = "waves")
     // phase of the upward drift: one band spacing per cycle, so the loop is seamless
     val drift by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(5000, easing = LinearEasing), RepeatMode.Restart), label = "drift")

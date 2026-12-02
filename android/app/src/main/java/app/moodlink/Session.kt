@@ -45,6 +45,9 @@ class Session(context: Context) {
     /** Last 24h day color as ARGB (0 = none yet), so the theme is right from the first frame. */
     var dayColorArgb: Long get() = str("dayColorArgb").toLongOrNull() ?: 0L; set(v) = put("dayColorArgb", v.toString())
 
+    /** Tracker widget feedback after a tap: "ok:<mood>:<epoch ms>", "err:<epoch ms>", or "" (normal grid). */
+    var widgetPrompt: String get() = str("widgetPrompt"); set(v) = put("widgetPrompt", v)
+
     val loggedIn get() = token.isNotEmpty()
 
     fun clear() {

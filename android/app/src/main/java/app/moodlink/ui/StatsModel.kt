@@ -6,7 +6,6 @@ import app.moodlink.BODY_KEYS
 import app.moodlink.BODY_TAGS
 import app.moodlink.Entry
 import app.moodlink.Mood
-import app.moodlink.Tag
 import app.moodlink.moodOfTag
 import app.moodlink.tagColor
 import app.moodlink.tagLabel
@@ -50,18 +49,36 @@ fun pieces(sp: Span, mode: StatMode): List<Slice> {
         StatMode.MOODS -> listOf(Slice(m.key, m.label, m.color, sp.minutes))
         StatMode.DETAILS -> {
             val tags = feelingTags(sp.entry)
-            if (tags.isEmpty()) listOf(Slice("plain:${m.key}", "${m.label} (no detail)", lerp(m.color, Color.White, 0.6f), sp.minutes))
+            // all check-ins without a sub-mood share one grey slice; the Moods view already splits them by mood
+            if (tags.isEmpty()) listOf(Slice(NO_DETAIL, "No detail", NO_DETAIL_COLOR, sp.minutes))
             else tags.map { Slice(it, tagLabel(it), tagColor(it), sp.minutes / tags.size) }
         }
-        // Body view: which mood she was in while having any symptom.
-        StatMode.BODY -> if (bodyTags(sp.entry).isEmpty()) emptyList() else listOf(Slice(m.key, m.label, m.color, sp.minutes))
+        // Body view: each symptom inside the mood it came with, as a shade of that mood (like sub-moods)
+        StatMode.BODY -> bodyTags(sp.entry).let { tags ->
+            tags.map { b -> Slice("$b@${m.key}", "${m.label} · ${tagLabel(b)}", bodyShade(m, b), sp.minutes / tags.size) }
+        }
     }
 }
 
-/** Stable order: by mood, then that mood's sub-moods in list order, "no detail" last. */
+const val NO_DETAIL = "plain"
+val NO_DETAIL_COLOR = Color(0xFFCFCFCF)
+
+/** Symptom shade within a mood: spread darker -> lighter across the symptom list, the same way sub-moods are. */
+fun bodyShade(m: Mood, body: String): Color {
+    val n = BODY_TAGS.size
+    val i = BODY_TAGS.indexOfFirst { it.key == body }.coerceAtLeast(0)
+    val f = -0.5f + 1f * i / (n - 1)
+    return if (f < 0) lerp(m.color, Color.Black, -f * 0.7f) else lerp(m.color, Color.White, f * 0.75f)
+}
+
+/** Stable order: by mood, then that mood's sub-moods (or symptoms) in list order, "no detail" last. */
 private fun orderOf(key: String): Int {
     Mood.of(key)?.let { return it.ordinal * 100 }
-    if (key.startsWith("plain:")) return (Mood.of(key.removePrefix("plain:"))?.ordinal ?: 9) * 100 + 99
+    if (key == NO_DETAIL) return 9_999
+    if ('@' in key) {
+        val (b, mk) = key.split('@', limit = 2)
+        return (Mood.of(mk)?.ordinal ?: 9) * 100 + 50 + BODY_TAGS.indexOfFirst { it.key == b }
+    }
     moodOfTag(key)?.let { m -> return m.ordinal * 100 + 1 + m.tags.indexOfFirst { it.key == key } }
     return 10_000
 }
@@ -72,13 +89,6 @@ fun aggregate(spans: List<Span>, mode: StatMode): List<Slice> =
         .map { (k, ps) -> ps.first().copy(minutes = ps.sumOf { it.minutes }) }
         .filter { it.minutes >= 0.5 }
         .sortedBy { orderOf(it.key) }
-
-/** Body view: for each symptom, minutes spent in each mood while it was on. */
-fun symptomBreakdown(spans: List<Span>): List<Pair<Tag, List<Slice>>> =
-    BODY_TAGS.mapNotNull { tag ->
-        val withIt = spans.filter { tag.key in it.entry.tags }
-        if (withIt.isEmpty()) null else tag to aggregate(withIt, StatMode.MOODS)
-    }.filter { (_, s) -> s.isNotEmpty() }
 
 fun totalMinutes(spans: List<Span>) = spans.sumOf { it.minutes }
 

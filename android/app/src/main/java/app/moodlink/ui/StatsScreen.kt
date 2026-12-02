@@ -48,10 +48,12 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
     var mode by remember { mutableStateOf(StatMode.MOODS) }
     // null = whole month; tapping a calendar day switches the one chart at the top to that day
     var selectedDay by remember { mutableStateOf<LocalDate?>(null) }
+    // a tapped week (first, last day); only one of day / week is set at a time
+    var selectedWeek by remember { mutableStateOf<Pair<LocalDate, LocalDate>?>(null) }
 
     LaunchedEffect(month) {
         entries = null; error = ""
-        selectedDay = null
+        selectedDay = null; selectedWeek = null
         try {
             entries = api.entries(trackerId, month.atDay(1).atStartOfDay(zone).toInstant(),
                 month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant())
@@ -81,38 +83,63 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
         val monthEnd = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant()
         val monthSpans = remember(list, month) { spans(list, monthStart, monthEnd, now) }
 
-        // ---- The one chart: the month, or the tapped day ------------------------------
+        // ---- The one chart: the month, a tapped week, or a tapped day -----------------
+        val loc = Locale.getDefault()
         val day = selectedDay
-        if (day == null) {
-            Text("${month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} overall", fontWeight = FontWeight.SemiBold)
-            Summary(mode, monthSpans, 150.dp)
-        } else {
-            val ds = day.atStartOfDay(zone).toInstant()
-            val de = day.plusDays(1).atStartOfDay(zone).toInstant()
-            val daySpans = monthSpans.clip(ds, de)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())}, " +
-                    "${day.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${day.dayOfMonth}",
-                    Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = { selectedDay = null }) { Text("Show month") }
-            }
-            Timeline(daySpans, ds, de, mode, Modifier.fillMaxWidth().height(22.dp))
-            HourAxis(Modifier.fillMaxWidth())
-            Summary(mode, daySpans, 150.dp)
+        val week = selectedWeek
+        val first: LocalDate; val last: LocalDate; val heading: String
+        when {
+            day != null -> { first = day; last = day
+                heading = "${day.dayOfWeek.getDisplayName(TextStyle.FULL, loc)}, ${day.month.getDisplayName(TextStyle.SHORT, loc)} ${day.dayOfMonth}" }
+            week != null -> { first = week.first; last = week.second
+                heading = "${first.month.getDisplayName(TextStyle.SHORT, loc)} ${first.dayOfMonth}–${last.dayOfMonth}" }
+            else -> { first = month.atDay(1); last = month.atEndOfMonth()
+                heading = "${month.month.getDisplayName(TextStyle.FULL, loc)} overall" }
         }
+        val from = first.atStartOfDay(zone).toInstant()
+        val to = last.plusDays(1).atStartOfDay(zone).toInstant()
+        val nDays = (last.toEpochDay() - first.toEpochDay() + 1).toInt()
+        val periodSpans = monthSpans.clip(from, to)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(heading, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            if (day != null || week != null) TextButton(onClick = { selectedDay = null; selectedWeek = null }) { Text("Show month") }
+        }
+        // by hour for a day, by day for a week or the month
+        val ticks: List<Float>; val labels: List<Pair<Float, String>>
+        if (nDays == 1) {
+            ticks = listOf(0.25f, 0.5f, 0.75f)
+            labels = listOf(0f to "12a", 0.25f to "6a", 0.5f to "12p", 0.75f to "6p", 1f to "12a")
+        } else if (week != null) {
+            ticks = (1 until nDays).map { it / nDays.toFloat() }
+            labels = (0 until nDays).map { (it + 0.5f) / nDays to first.plusDays(it.toLong()).dayOfWeek.getDisplayName(TextStyle.SHORT, loc) }
+        } else {
+            ticks = (1 until nDays).filter { first.plusDays(it.toLong()).dayOfWeek == DayOfWeek.MONDAY }.map { it / nDays.toFloat() }
+            labels = (0 until nDays).filter { it % 7 == 0 || it == nDays - 1 }.map { (it + 0.5f) / nDays to "${it + 1}" }
+        }
+        Timeline(periodSpans, from, to, mode, ticks, Modifier.fillMaxWidth().height(22.dp))
+        TimeAxis(labels, Modifier.fillMaxWidth())
+        Summary(mode, periodSpans, 150.dp)
 
         // ---- Weeks ------------------------------------------------------------------
         HorizontalDivider()
         Text("Week by week", fontWeight = FontWeight.SemiBold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            weeksOf(month).forEach { (label, from, to) ->
-                val ws = monthSpans.clip(from.atStartOfDay(zone).toInstant(), to.plusDays(1).atStartOfDay(zone).toInstant())
-                // Body view: which moods went with symptoms that week
-                val slices = aggregate(ws, if (mode == StatMode.BODY) StatMode.BODY else mode)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            weeksOf(month).forEach { (label, wFrom, wTo) ->
+                val ws = monthSpans.clip(wFrom.atStartOfDay(zone).toInstant(), wTo.plusDays(1).atStartOfDay(zone).toInstant())
+                val slices = aggregate(ws, mode)
+                val isSel = week?.first == wFrom
+                Column(
+                    Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                        selectedDay = null
+                        selectedWeek = if (isSel) null else wFrom to wTo
+                    }.padding(2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     if (slices.isEmpty()) Box(Modifier.size(48.dp).clip(CircleShape).background(EMPTY))
                     else Donut(slices, 48.dp)
-                    Text(label, fontSize = 10.sp, color = Color.Gray)
+                    Text(label, fontSize = 10.sp,
+                        color = if (isSel) Color(0xFF1F1F1F) else Color.Gray,
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal)
                 }
             }
         }
@@ -120,7 +147,7 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
         // ---- Calendar ---------------------------------------------------------------
         HorizontalDivider()
         Text("Day by day", fontWeight = FontWeight.SemiBold)
-        Calendar(month, zone, monthSpans, mode, selectedDay) { selectedDay = if (selectedDay == it) null else it }
+        Calendar(month, zone, monthSpans, mode, selectedDay) { selectedWeek = null; selectedDay = if (selectedDay == it) null else it }
 
     }
 }
@@ -147,8 +174,8 @@ private fun Calendar(month: YearMonth, zone: ZoneId, monthSpans: List<Span>, mod
                             val future = d.isAfter(today)
                             val isSel = d == selected
                             val ds = monthSpans.clip(d.atStartOfDay(zone).toInstant(), d.plusDays(1).atStartOfDay(zone).toInstant())
-                            val logged = totalMinutes(ds)
-                            val slices = aggregate(ds, mode)
+                            val dayStart = d.atStartOfDay(zone).toInstant()
+                            val dayLen = (d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - dayStart.toEpochMilli()).toFloat()
                             Box(
                                 Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp))
                                     .background(if (future) FUTURE else EMPTY)
@@ -157,14 +184,19 @@ private fun Calendar(month: YearMonth, zone: ZoneId, monthSpans: List<Span>, mod
                                         indication = null, onClick = { onPick(d) },
                                     ) else Modifier),
                             ) {
-                                if (slices.isNotEmpty() && logged > 0) {
+                                if (ds.isNotEmpty()) {
                                     Canvas(Modifier.fillMaxSize()) {
-                                        var y = 0f
-                                        // Moods/Details fill the logged part of the day; Body fills only the symptomatic share.
-                                        slices.forEach { s ->
-                                            val h = (size.height * s.minutes / logged).toFloat()
-                                            drawRect(s.color, topLeft = Offset(0f, y), size = Size(size.width, h))
-                                            y += h
+                                        // a vertical clock: 12am at the top, midnight at the bottom, in the order it happened.
+                                        // Several sub-moods / symptoms at once sit side by side.
+                                        ds.forEach { sp ->
+                                            val ps = pieces(sp, mode)
+                                            if (ps.isEmpty()) return@forEach
+                                            val y0 = size.height * (sp.start.toEpochMilli() - dayStart.toEpochMilli()) / dayLen
+                                            val y1 = size.height * (sp.end.toEpochMilli() - dayStart.toEpochMilli()) / dayLen
+                                            val w = size.width / ps.size
+                                            ps.forEachIndexed { i, p ->
+                                                drawRect(p.color, topLeft = Offset(w * i, y0), size = Size(w, (y1 - y0).coerceAtLeast(1f)))
+                                            }
                                         }
                                     }
                                 }

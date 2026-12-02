@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -70,79 +71,56 @@ internal fun SliceLegend(slices: List<Slice>) {
     }
 }
 
-/** Body view: one bar per symptom, split by the mood she was in while it was on. */
-@Composable
-internal fun SymptomBars(spans: List<Span>) {
-    val rows = symptomBreakdown(spans)
-    if (rows.isEmpty()) {
-        Text("No body symptoms logged here.", color = Color.Gray, fontSize = 14.sp)
-        return
-    }
-    val max = rows.maxOf { (_, s) -> s.sumOf { it.minutes } }.coerceAtLeast(0.001)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        rows.forEach { (tag, slices) ->
-            val total = slices.sumOf { it.minutes }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tag.label, Modifier.width(96.dp), fontSize = 14.sp)
-                Box(Modifier.weight(1f).height(16.dp)) {
-                    Row(Modifier.fillMaxHeight().fillMaxWidth((total / max).toFloat()).clip(RoundedCornerShape(4.dp))) {
-                        slices.forEach { s ->
-                            Box(Modifier.fillMaxHeight().weight(s.minutes.toFloat().coerceAtLeast(0.01f)).background(s.color))
-                        }
-                    }
-                }
-                Text(hours(total), Modifier.width(52.dp), fontSize = 12.sp, color = Color.Gray, textAlign = TextAlign.End)
-            }
-        }
-        Text("Bar colors = mood at the time", fontSize = 11.sp, color = Color.Gray)
-    }
-}
-
-/** The breakdown for a set of spans in the chosen view (used for the month, and for a tapped day). */
+/** The breakdown for a set of spans in the chosen view (used for the month, a week, or a tapped day). */
 @Composable
 internal fun Summary(mode: StatMode, spans: List<Span>, donutSize: Dp) {
-    if (mode == StatMode.BODY) {
-        SymptomBars(spans)
-        return
-    }
     val slices = aggregate(spans, mode)
     if (slices.isEmpty()) {
-        Text("Nothing logged.", color = Color.Gray, fontSize = 14.sp)
+        Text(if (mode == StatMode.BODY) "No body symptoms logged here." else "Nothing logged.", color = Color.Gray, fontSize = 14.sp)
         return
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Donut(slices, donutSize, center = hours(totalMinutes(spans)))
+        Donut(slices, donutSize, center = hours(slices.sumOf { it.minutes }),
+            centerSub = if (mode == StatMode.BODY) "with symptoms" else "logged")
         Spacer(Modifier.width(16.dp))
         SliceLegend(slices)
     }
 }
 
-/** A 24-hour strip for [dayStart, dayEnd), colored by the chosen view. Faint lines at 6am / noon / 6pm. */
+/** A strip for [from, to), left to right in time, colored by the chosen view. Faint lines at [ticks] (0..1). */
 @Composable
-internal fun Timeline(spans: List<Span>, dayStart: Instant, dayEnd: Instant, mode: StatMode, modifier: Modifier) {
-    val len = Duration.between(dayStart, dayEnd).toMillis().toFloat()
+internal fun Timeline(spans: List<Span>, from: Instant, to: Instant, mode: StatMode, ticks: List<Float>, modifier: Modifier) {
+    val len = Duration.between(from, to).toMillis().toFloat()
     Canvas(modifier.clip(RoundedCornerShape(6.dp))) {
         drawRect(EMPTY)
         spans.forEach { sp ->
             val ps = pieces(sp, mode)
             if (ps.isEmpty()) return@forEach
-            val x0 = size.width * Duration.between(dayStart, sp.start).toMillis() / len
-            val x1 = size.width * Duration.between(dayStart, sp.end).toMillis() / len
+            val x0 = size.width * Duration.between(from, sp.start).toMillis() / len
+            val x1 = size.width * Duration.between(from, sp.end).toMillis() / len
             // several sub-moods at once -> stacked stripes
             val h = size.height / ps.size
             ps.forEachIndexed { i, p ->
                 drawRect(p.color, topLeft = Offset(x0, h * i), size = Size((x1 - x0).coerceAtLeast(1f), h))
             }
         }
-        listOf(0.25f, 0.5f, 0.75f).forEach { f ->
+        ticks.forEach { f ->
             drawRect(Color.White.copy(alpha = 0.6f), topLeft = Offset(size.width * f - 0.5f, 0f), size = Size(1f, size.height))
         }
     }
 }
 
+/** Labels under a [Timeline], each centered on its position (0..1) and kept inside the edges. */
 @Composable
-internal fun HourAxis(modifier: Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.SpaceBetween) {
-        listOf("12a", "6a", "12p", "6p", "12a").forEach { Text(it, fontSize = 10.sp, color = Color.Gray) }
+internal fun TimeAxis(labels: List<Pair<Float, String>>, modifier: Modifier) {
+    Layout(content = { labels.forEach { (_, s) -> Text(s, fontSize = 10.sp, color = Color.Gray) } }, modifier = modifier) { ms, c ->
+        val ps = ms.map { it.measure(c.copy(minWidth = 0)) }
+        val h = ps.maxOfOrNull { it.height } ?: 0
+        layout(c.maxWidth, h) {
+            ps.forEachIndexed { i, p ->
+                val x = (labels[i].first * c.maxWidth - p.width / 2f).toInt().coerceIn(0, (c.maxWidth - p.width).coerceAtLeast(0))
+                p.place(x, 0)
+            }
+        }
     }
 }

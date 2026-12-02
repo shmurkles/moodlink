@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -54,6 +55,7 @@ import androidx.glance.appwidget.updateAll
 import app.moodlink.notify.MoodNotifier
 import app.moodlink.push.PushService
 import app.moodlink.ui.DayTheme
+import app.moodlink.ui.LocalDayColor
 import app.moodlink.ui.MoodWaves
 import app.moodlink.ui.averageColor
 import app.moodlink.ui.spans
@@ -73,14 +75,24 @@ class MainActivity : ComponentActivity() {
         }
         val session = Session(this)
         val api = Api(session)
-        setContent { App(session, api) }
+        amendRequest.value = intent?.getStringExtra(EXTRA_AMEND)
+        setContent { App(session, api, amendRequest) }
     }
+
+    // The widget's "Add a secondary mood?" opens the app on the mood it just logged.
+    private val amendRequest = mutableStateOf<String?>(null)
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(EXTRA_AMEND)?.let { amendRequest.value = it }
+    }
+
+    companion object { const val EXTRA_AMEND = "amend" }
 }
 
 private enum class Screen { Login, Role, Tracker, Observer, Stats }
 
 @Composable
-private fun App(s: Session, api: Api) {
+private fun App(s: Session, api: Api, amend: MutableState<String?>) {
     fun home() = when {
         !s.loggedIn -> Screen.Login
         s.role == "tracker" -> Screen.Tracker
@@ -132,7 +144,7 @@ private fun App(s: Session, api: Api) {
     DayTheme(dayColor) { Surface(Modifier.fillMaxSize()) { when (screen) {
         Screen.Login -> LoginScreen(s, api) { screen = home() }
         Screen.Role -> RoleScreen(api) { screen = home() }
-        Screen.Tracker -> TrackerHome(s, api, onStats = { statsFor = s.userId; screen = Screen.Stats },
+        Screen.Tracker -> TrackerHome(s, api, amend, onStats = { statsFor = s.userId; screen = Screen.Stats },
             onSubmitted = { dayColorTick++ }, onLogout = logout)
         Screen.Observer -> ObserverHome(s, api, onStats = { statsFor = it; screen = Screen.Stats },
             onLoaded = { dayColorTick++ }, onLogout = logout)
@@ -276,24 +288,24 @@ fun TagChips(tags: List<Tag>, selected: Set<String>, accent: Color, trailing: @C
 }
 
 @Composable
-private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: () -> Unit, onLogout: () -> Unit) {
+private fun TrackerHome(s: Session, api: Api, amend: MutableState<String?>, onStats: () -> Unit, onSubmitted: () -> Unit, onLogout: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val haptic = LocalHapticFeedback.current
-    fun savedTagSet() = s.myTags.split(',').filter { it.isNotBlank() }.toSet()
 
-    // What's on the server...
-    var savedMood by remember { mutableStateOf(Mood.of(s.myMood)) }
-    var savedTags by remember { mutableStateOf(savedTagSet()) }
-    var savedNote by remember { mutableStateOf(s.myNote) }
-    var savedAt by remember { mutableStateOf(s.myMoodAt) }
-    // ...and what's being edited. Nothing is sent until Submit.
-    var mood by remember { mutableStateOf(savedMood) }
-    var tags by remember { mutableStateOf(savedTags) }
-    var note by remember { mutableStateOf(savedNote) }
+    // The draft. Every open starts empty: you pick a mood (and its details) fresh each time.
+    var mood by remember { mutableStateOf<Mood?>(null) }
+    var tags by remember { mutableStateOf(emptySet<String>()) }
+    var note by remember { mutableStateOf("") }
+    var showBody by remember { mutableStateOf(false) }
+    var showNote by remember { mutableStateOf(false) }
+    // true right after Submit, until anything is changed again
+    var submitted by remember { mutableStateOf(false) }
+    // opened from the widget's "Add a secondary mood?": Submit adds details to the entry the widget just logged
+    var amending by remember { mutableStateOf(false) }
+    // bumps whenever the draft is cleared, so the details panel resets without a closing animation
+    var draftId by remember { mutableStateOf(0) }
 
-    var showBody by remember { mutableStateOf(tags.any { it in BODY_KEYS }) }
-    var showNote by remember { mutableStateOf(note.isNotBlank()) }
     var invite by remember { mutableStateOf("") }
     var inviteError by remember { mutableStateOf("") }
     // New invite codes: one every 2 minutes (the server enforces it too). Counts down on the button.
@@ -306,38 +318,56 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val burst = remember { Animatable(0f) }
+    // 0..1 over the opening fade: rows appear one after another from the top
+    val intro = remember { Animatable(0f) }
 
-    /** [select] keeps the saved mood highlighted (right after Submit); opening the app starts with nothing picked. */
-    fun loadSaved(select: Boolean) {
-        savedMood = Mood.of(s.myMood); savedTags = savedTagSet(); savedNote = s.myNote; savedAt = s.myMoodAt
-        mood = if (select) savedMood else null; tags = savedTags; note = savedNote
+    fun clearDraft() {
+        mood = null; tags = emptySet(); note = ""; showBody = false; showNote = false
+        submitted = false; amending = false; error = ""; draftId++
     }
-    // Every time the app comes to the front (first open, or back from sleep / another app): fresh start,
-    // nothing selected, and pick up moods set from the widget or another device.
+    fun edited() { submitted = false }
+
+    // Leaving the app clears the draft while it's hidden, so nothing visibly closes when you come back.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_START && !saving) scope.launch {
-                loadSaved(select = false)
-                runCatching { api.refreshMyMood() }
-                if (mood == null) loadSaved(select = false)
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> if (!saving) {
+                    clearDraft()
+                    scope.launch { intro.snapTo(0f) }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_START -> scope.launch {
+                    launch { intro.animateTo(1f, tween(1400, easing = LinearEasing)) }
+                    // the app is open now, so the widget can go back to its grid
+                    if (s.widgetPrompt.isNotEmpty()) { s.widgetPrompt = ""; app.moodlink.widget.refreshTrackerWidget(ctx) }
+                    runCatching { api.refreshMyMood() }   // picks up moods set from the widget or another device
+                }
+                else -> {}
             }
         }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
+    // From the widget prompt: start on the mood it just logged, with the details open.
+    LaunchedEffect(amend.value) {
+        val key = amend.value ?: return@LaunchedEffect
+        amend.value = null
+        val m = Mood.of(key) ?: return@LaunchedEffect
+        if (s.myMood == m.key) { clearDraft(); mood = m; amending = true }
+    }
 
-    val dirty = mood != null && (mood != savedMood || tags != savedTags || note != savedNote)
+    val dirty = mood != null && !submitted
 
     fun submit() = scope.launch {
         val m = mood ?: return@launch
         saving = true; error = ""
         try {
-            if (m != savedMood) api.logMood(m)
-            if (tags.isNotEmpty() || note.isNotBlank() || m == savedMood) api.updateDetails(tags.toList(), note)
-            loadSaved(select = true)
+            if (!amending) api.logMood(m)   // every submit is a new entry
+            if (tags.isNotEmpty() || note.isNotBlank() || amending) api.updateDetails(tags.toList(), note)
+            amending = false
+            submitted = true
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            TrackerWidget().updateAll(ctx)
+            app.moodlink.widget.refreshTrackerWidget(ctx)
             MoodNotifier.refresh(ctx)
             onSubmitted()
             burst.snapTo(0f)
@@ -348,71 +378,84 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
         } finally { saving = false }
     }
 
+    // staggered fade-in: row i starts 120ms after row i-1, each takes 500ms, and rises a few dp
+    val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 10.dp.toPx() }
+    fun Modifier.reveal(i: Int) = graphicsLayer {
+        val a = ((intro.value * 1400f - i * 120f) / 500f).coerceIn(0f, 1f)
+        alpha = a; translationY = (1f - a) * rise
+    }
+
     Box(Modifier.fillMaxSize()) {
-        // Bands of the mood's color rising from the Submit button; a brighter set goes out on submit.
-        MoodWaves(mood?.color ?: savedMood?.color, burst.value, Modifier.matchParentSize())
+        // Until a mood is picked the background is the last 24h average; picking one blends to it over a second.
+        MoodWaves(mood?.color ?: LocalDayColor.current, burst.value, Modifier.matchParentSize().reveal(0))
 
-        Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("How are you?", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Spacer(Modifier.height(36.dp))
+            Text("How are you?", Modifier.reveal(1), fontSize = 28.sp, fontWeight = FontWeight.Bold)
 
-            MoodGrid(mood) { m ->
-                if (m != mood) {
-                    // sub-moods belong to one mood; body tags and the note carry over
-                    tags = if (m == savedMood) savedTags else tags.filter { it in BODY_KEYS }.toSet()
-                    mood = m
+            Box(Modifier.reveal(2)) {
+                MoodGrid(mood) { m ->
+                    if (m != mood) { mood = m; tags = emptySet(); amending = false; edited() }
                 }
             }
 
-            // Opens with a slide when a mood is tapped (and closes again when the app is reopened).
-            var lastMood by remember { mutableStateOf(mood) }
-            if (mood != null) lastMood = mood
-            val curve = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-            AnimatedVisibility(
-                visible = mood != null,
-                enter = expandVertically(tween(520, easing = curve), expandFrom = Alignment.Top) + fadeIn(tween(380, delayMillis = 80)),
-                exit = shrinkVertically(tween(360, easing = curve), shrinkTowards = Alignment.Top) + fadeOut(tween(200)),
-            ) { lastMood?.let { m ->
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(lerp(Color.White, m.color, 0.10f)).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("More specific? (optional)", fontWeight = FontWeight.Medium)
-                    TagChips(m.tags, tags, m.color) { k -> tags = if (k in tags) tags - k else tags + k }
-                    TextButton(onClick = { showBody = !showBody }, contentPadding = PaddingValues(0.dp)) {
-                        Text(if (showBody) "Body ▴" else "Body ▾")
+            // Opens with a slide when a mood is tapped.
+            key(draftId) {
+                var lastMood by remember { mutableStateOf(mood) }
+                if (mood != null) lastMood = mood
+                val curve = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+                AnimatedVisibility(
+                    visible = mood != null,
+                    enter = expandVertically(tween(520, easing = curve), expandFrom = Alignment.Top) + fadeIn(tween(380, delayMillis = 80)),
+                    exit = shrinkVertically(tween(360, easing = curve), shrinkTowards = Alignment.Top) + fadeOut(tween(200)),
+                ) { lastMood?.let { m ->
+                    // body controls take the mood's color too (darkened so the text stays readable)
+                    val ink = if (m.color.luminance() > 0.35f) lerp(m.color, Color.Black, 0.45f) else m.color
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(lerp(Color.White, m.color, 0.10f)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("More specific? (optional)", fontWeight = FontWeight.Medium)
+                        TagChips(m.tags, tags, m.color) { k -> tags = if (k in tags) tags - k else tags + k; edited() }
+                        TextButton(onClick = { showBody = !showBody }, contentPadding = PaddingValues(0.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = ink)) {
+                            Text(if (showBody) "Body ▴" else "Body ▾", fontWeight = FontWeight.Medium)
+                        }
+                        if (showBody) TagChips(BODY_TAGS, tags, m.color, trailing = {
+                            // custom note lives in the body row, right after the last symptom
+                            FilterChip(
+                                selected = showNote || note.isNotBlank(),
+                                onClick = { showNote = !showNote },
+                                colors = FilterChipDefaults.filterChipColors(containerColor = Color.White, selectedContainerColor = lerp(Color.White, m.color, 0.35f)),
+                                label = { Text(if (note.isNotBlank() && !showNote) "\"${note.take(16)}${if (note.length > 16) "..." else ""}\"" else "+ custom") },
+                            )
+                        }) { k -> tags = if (k in tags) tags - k else tags + k; edited() }
+                        if (showBody && showNote) {
+                            OutlinedTextField(note, { note = it.take(280); edited() }, placeholder = { Text("Write your own...") }, modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
+                                    focusedBorderColor = ink, cursorColor = ink))
+                        }
                     }
-                    if (showBody) TagChips(BODY_TAGS, tags, MaterialTheme.colorScheme.primary, trailing = {
-                        // custom note lives in the body row, right after the last symptom
-                        FilterChip(
-                            selected = showNote || note.isNotBlank(),
-                            onClick = { showNote = !showNote },
-                            colors = FilterChipDefaults.filterChipColors(containerColor = Color.White, selectedContainerColor = lerp(Color.White, MaterialTheme.colorScheme.primary, 0.35f)),
-                            label = { Text(if (note.isNotBlank() && !showNote) "\"${note.take(16)}${if (note.length > 16) "..." else ""}\"" else "+ custom") },
-                        )
-                    }) { k -> tags = if (k in tags) tags - k else tags + k }
-                    if (showBody && showNote) {
-                        OutlinedTextField(note, { note = it.take(280) }, placeholder = { Text("Write your own...") }, modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = Color.White, unfocusedContainerColor = Color.White))
-                    }
-                }
-            } }
+                } }
+            }
 
-            // Submit: colored + enabled when there are changes; afterwards it stays as a quiet "Submitted".
+            // Submit: colored + enabled when there's something to send; afterwards it stays as a quiet "Submitted".
             val c = mood?.color ?: Color(0xFFBDBDBD)
             // While submitting, lighter bands of the mood color rise through it like the screen background;
             // once it says "Submitted" it settles to a solid fill, so the change itself is the feedback.
             val live = mood != null && saving
-            val rise by rememberInfiniteTransition(label = "submitted")
+            val bands by rememberInfiniteTransition(label = "submitted")
                 .animateFloat(0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart), label = "rise")
             val pill = RoundedCornerShape(50)
             Button(
                 onClick = { submit() },
                 enabled = dirty && !saving,
-                modifier = Modifier.fillMaxWidth().height(54.dp)
+                modifier = Modifier.reveal(3).fillMaxWidth().height(54.dp)
                     .then(if (live) Modifier.clip(pill).drawBehind {
                         drawRect(c)
                         val period = size.height * 1.6f
-                        val start = size.height - rise * period
+                        val start = size.height - bands * period
                         val light = lerp(c, Color.White, 0.38f)
                         drawRect(Brush.verticalGradient(
                             0f to light.copy(alpha = 0f), 0.5f to light.copy(alpha = 0.85f), 1f to light.copy(alpha = 0f),
@@ -430,57 +473,58 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
                     when {
                         saving -> "Submitting..."
                         mood == null -> "Pick a mood"
-                        dirty -> "Submit"
-                        savedMood != null -> "Submitted"
-                        else -> "Pick a mood"
+                        submitted -> "Submitted"
+                        else -> "Submit"
                     },
                     fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                 )
             }
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
 
-        HorizontalDivider()
-        // these follow the app theme, i.e. the 24h day color
-        Button(onClick = onStats, modifier = Modifier.fillMaxWidth()) { Text("My stats") }
-        val waitS = ((inviteReadyAt - nowMs + 999) / 1000).coerceAtLeast(0)
-        OutlinedButton(modifier = Modifier.fillMaxWidth(),
-            enabled = waitS == 0L,
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, disabledContainerColor = Color.White),
-            onClick = {
-                scope.launch {
-                    inviteError = ""
-                    runCatching { api.createInvite() }
-                        .onSuccess { invite = it; inviteReadyAt = System.currentTimeMillis() + 120_000 }
-                        .onFailure { e ->
-                            inviteError = e.message ?: "Couldn't make a code"
-                            // server says wait: pick up its countdown
-                            Regex("in ([0-9]+)s").find(inviteError)?.let { inviteReadyAt = System.currentTimeMillis() + it.groupValues[1].toLong() * 1000 }
+            // these follow the app theme, i.e. the 24h day color
+            HorizontalDivider(Modifier.reveal(4))
+            Button(onClick = onStats, modifier = Modifier.reveal(4).fillMaxWidth()) { Text("My stats") }
+            val waitS = ((inviteReadyAt - nowMs + 999) / 1000).coerceAtLeast(0)
+            Button(modifier = Modifier.reveal(5).fillMaxWidth(),
+                enabled = waitS == 0L,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White, contentColor = MaterialTheme.colorScheme.primary,
+                    disabledContainerColor = Color.White, disabledContentColor = Color(0xFF9E9E9E)),
+                onClick = {
+                    scope.launch {
+                        inviteError = ""
+                        runCatching { api.createInvite() }
+                            .onSuccess { invite = it; inviteReadyAt = System.currentTimeMillis() + 120_000 }
+                            .onFailure { e ->
+                                inviteError = e.message ?: "Couldn't make a code"
+                                // server says wait: pick up its countdown
+                                Regex("in ([0-9]+)s").find(inviteError)?.let { inviteReadyAt = System.currentTimeMillis() + it.groupValues[1].toLong() * 1000 }
+                            }
+                    }
+                }) {
+                Text(if (waitS > 0) "New code in %d:%02d".format(waitS / 60, waitS % 60) else if (invite.isEmpty()) "Invite an observer" else "New invite code")
+            }
+            if (inviteError.isNotEmpty() && waitS == 0L) Text(inviteError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            if (invite.isNotEmpty()) {
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                var copied by remember(invite) { mutableStateOf(false) }
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(2.dp),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Share this code (valid 24h)", fontSize = 14.sp, color = Color.Gray)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(invite, Modifier.weight(1f), fontSize = 34.sp, letterSpacing = 6.sp, fontWeight = FontWeight.Medium)
+                            OutlinedButton(onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(invite)); copied = true
+                            }) { Text(if (copied) "Copied" else "Copy") }
                         }
-                }
-            }) {
-            Text(if (waitS > 0) "New code in %d:%02d".format(waitS / 60, waitS % 60) else if (invite.isEmpty()) "Invite an observer" else "New invite code")
-        }
-        if (inviteError.isNotEmpty() && waitS == 0L) Text(inviteError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-        if (invite.isNotEmpty()) {
-            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-            var copied by remember(invite) { mutableStateOf(false) }
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(2.dp),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Share this code (valid 24h)", fontSize = 14.sp, color = Color.Gray)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(invite, Modifier.weight(1f), fontSize = 34.sp, letterSpacing = 6.sp, fontWeight = FontWeight.Medium)
-                        OutlinedButton(onClick = {
-                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(invite)); copied = true
-                        }) { Text(if (copied) "Copied" else "Copy") }
                     }
                 }
             }
-        }
-        TextButton(onClick = onLogout) { Text("Log out") }
+            TextButton(onClick = onLogout, modifier = Modifier.reveal(6)) { Text("Log out") }
         }
     }
 }

@@ -5,10 +5,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+
+/** The raw 24h average mood color (not darkened for text), or null when nothing is logged. */
+val LocalDayColor = staticCompositionLocalOf<Color?> { null }
 
 /** Used before anything is logged: a plain charcoal that can't be mistaken for one of the six moods. */
 val NEUTRAL_ACCENT = Color(0xFF424242)
@@ -47,5 +52,5 @@ fun DayTheme(dayColor: Color?, content: @Composable () -> Unit) {
         outline = Color(0xFF8A8A8A),
         outlineVariant = Color(0xFFD6D6D6),
     )
-    MaterialTheme(colorScheme = scheme, content = content)
+    CompositionLocalProvider(LocalDayColor provides dayColor) { MaterialTheme(colorScheme = scheme, content = content) }
 }
