@@ -84,7 +84,8 @@ class TrackerWidget : GlanceAppWidget() {
         // waves in the current mood's color (or the 24h color before anything is logged), like the app's background
         val waveColor = (pMood ?: shown)?.color?.toArgb()
             ?: s.dayColorArgb.takeIf { it != 0L }?.toInt() ?: 0xFFB0BEC5.toInt()
-        Box(GlanceModifier.fillMaxSize().background(bg).cornerRadius(16.dp)) {
+        // the border around the tiles opens the app
+        Box(GlanceModifier.fillMaxSize().background(bg).cornerRadius(16.dp).clickable(actionStartActivity<MainActivity>())) {
             AndroidRemoteViews(WidgetWaves.remoteViews(LocalContext.current, waveColor), GlanceModifier.fillMaxSize())
             Column(GlanceModifier.fillMaxSize().padding(12.dp)) {
                 // the card comes up the moment a tile is tapped and fills in when the save is done
@@ -103,7 +104,9 @@ class TrackerWidget : GlanceAppWidget() {
                 row.forEachIndexed { i, m ->
                     if (i > 0) Spacer(GlanceModifier.width(6.dp))
                     val sel = m == current
-                    val click = actionRunCallback<LogMoodAction>(actionParametersOf(MoodKey to m.key))
+                    // tapping the mood that's already set opens the app instead of logging it again
+                    val click = if (sel) actionStartActivity<MainActivity>()
+                        else actionRunCallback<LogMoodAction>(actionParametersOf(MoodKey to m.key))
                     Box(
                         GlanceModifier.defaultWeight().fillMaxHeight().cornerRadius(14.dp)
                             .background(if (sel) lerp(m.color, Color.Black, 0.28f) else lerp(Color.White, m.color, 0.22f))

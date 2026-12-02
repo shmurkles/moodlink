@@ -26,7 +26,8 @@ Six color moods, one tap to set. There are **no scores**, because moods aren't o
 **Body** tags, separate from mood: nausea, cramping, bloating, headaches, horny. A "+ custom" chip at the end of
 the Body row opens a free-text note.
 
-On the widget, tapping a tile logs the mood right away. The tile lights up while it saves, then the widget shows
+On the widget, tapping a tile logs the mood right away. Tapping the mood that's already set (or the widget's border)
+just opens the app. The tile lights up while it saves, then the widget shows
 "<Mood> logged" with an **Add a secondary mood?** button (opens the app on that mood to add sub-moods/body tags to
 the same entry) and **Dismiss** below it. The prompt clears itself after 30 minutes or when the app is opened. Behind the tiles the widget runs the same
 rising wave bands as the app, in the current mood's color: a short loop of pre-rendered frames crossfaded by a
