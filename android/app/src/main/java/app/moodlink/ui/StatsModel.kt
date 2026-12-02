@@ -81,3 +81,16 @@ fun symptomBreakdown(spans: List<Span>): List<Pair<Tag, List<Slice>>> =
     }.filter { (_, s) -> s.isNotEmpty() }
 
 fun totalMinutes(spans: List<Span>) = spans.sumOf { it.minutes }
+
+/** Time-weighted average of the mood colors over these spans, or null if nothing is logged. */
+fun averageColor(spans: List<Span>): Color? {
+    val total = totalMinutes(spans)
+    if (total <= 0) return null
+    var r = 0.0; var g = 0.0; var b = 0.0
+    spans.forEach { sp ->
+        val w = sp.minutes / total
+        val c = sp.entry.mood.color
+        r += c.red * w; g += c.green * w; b += c.blue * w
+    }
+    return Color(r.toFloat(), g.toFloat(), b.toFloat())
+}

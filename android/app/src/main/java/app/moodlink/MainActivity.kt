@@ -7,7 +7,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +33,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -40,6 +48,8 @@ import androidx.glance.appwidget.updateAll
 import app.moodlink.notify.MoodNotifier
 import app.moodlink.push.PushService
 import app.moodlink.ui.MoodWaves
+import app.moodlink.ui.averageColor
+import app.moodlink.ui.spans
 import app.moodlink.ui.StatsScreen
 import app.moodlink.widget.ObserverWidget
 import app.moodlink.widget.TrackerWidget
@@ -168,6 +178,9 @@ private fun RoleScreen(api: Api, onDone: () -> Unit) {
 /** 2 x 3 grid of big color tiles. One tap = mood set. */
 @Composable
 fun MoodGrid(selected: Mood?, selectedSince: String = "", onPick: (Mood) -> Unit) {
+    // the selected tile's edge shading slowly breathes in and out
+    val breath by rememberInfiniteTransition(label = "breath")
+        .animateFloat(0.35f, 1f, infiniteRepeatable(tween(2400, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath")
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Mood.entries.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -184,7 +197,7 @@ fun MoodGrid(selected: Mood?, selectedSince: String = "", onPick: (Mood) -> Unit
                                 for (i in 0 until steps) {
                                     val inset = i * w + w / 2
                                     drawRoundRect(
-                                        Color.Black.copy(alpha = 0.30f * (1f - i / steps.toFloat())),
+                                        Color.Black.copy(alpha = 0.34f * breath * (1f - i / steps.toFloat())),
                                         topLeft = Offset(inset, inset),
                                         size = Size(size.width - inset * 2, size.height - inset * 2),
                                         cornerRadius = CornerRadius((18.dp.toPx() - inset).coerceAtLeast(0f)),
@@ -255,7 +268,14 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
         mood = savedMood; tags = savedTags; note = savedNote
     }
     // Pick up moods set from the widget / another device.
-    LaunchedEffect(Unit) { runCatching { api.refreshMyMood() }; loadSaved() }
+    // Bottom buttons take the time-weighted average mood color of the last 24 hours.
+    var dayColor by remember { mutableStateOf<Color?>(null) }
+    suspend fun loadDayColor() {
+        val now = java.time.Instant.now()
+        val from = now.minus(java.time.Duration.ofHours(24))
+        runCatching { api.entries(s.userId, from, now) }.onSuccess { dayColor = averageColor(spans(it, from, now, now)) }
+    }
+    LaunchedEffect(Unit) { runCatching { api.refreshMyMood() }; loadSaved(); loadDayColor() }
 
     val dirty = mood != null && (mood != savedMood || tags != savedTags || note != savedNote)
 
@@ -269,6 +289,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             TrackerWidget().updateAll(ctx)
             MoodNotifier.refresh(ctx)
+            launch { loadDayColor() }
             burst.snapTo(0f)
             burst.animateTo(1f, tween(1800, easing = LinearEasing))
             burst.snapTo(0f)
@@ -343,15 +364,23 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
 
         HorizontalDivider()
-        Button(onClick = onStats, modifier = Modifier.fillMaxWidth()) { Text("My stats") }
-        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
-            scope.launch { invite = runCatching { api.createInvite() }.getOrElse { "Error: ${it.message}" } }
-        }) { Text("Invite an observer") }
+        // neutral charcoal until something is logged, so it never reads as one of the six moods
+        val accent by animateColorAsState(dayColor ?: Color(0xFF424242), tween(900), label = "accent")
+        val onAccent = if (accent.luminance() > 0.45f) Color(0xFF1F1F1F) else Color.White
+        val accentText = if (accent.luminance() > 0.35f) lerp(accent, Color.Black, 0.45f) else accent
+        Button(onClick = onStats, modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent)) { Text("My stats") }
+        OutlinedButton(modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = accentText),
+            border = androidx.compose.foundation.BorderStroke(1.dp, accentText.copy(alpha = 0.6f)),
+            onClick = {
+                scope.launch { invite = runCatching { api.createInvite() }.getOrElse { "Error: ${it.message}" } }
+            }) { Text("Invite an observer") }
         if (invite.isNotEmpty()) {
             Text("Share this code (valid 24h):")
             Text(invite, fontSize = 34.sp, letterSpacing = 6.sp)
         }
-        TextButton(onClick = onLogout) { Text("Log out") }
+        TextButton(onClick = onLogout, colors = ButtonDefaults.textButtonColors(contentColor = accentText)) { Text("Log out") }
         }
     }
 }
