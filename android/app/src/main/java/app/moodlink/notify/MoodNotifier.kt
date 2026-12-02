@@ -19,18 +19,14 @@ import app.moodlink.Mood
 import app.moodlink.R
 import app.moodlink.Session
 import app.moodlink.relativeTime
-import app.moodlink.tagsText
-import androidx.compose.ui.graphics.toArgb
 import java.time.Instant
 import java.time.LocalTime
 import java.util.concurrent.TimeUnit
 
 /**
- * Tracker-only, AccuBattery-style status notification:
- *  - always shows the current mood; tapping opens the app
- *  - can't be swiped away (ongoing; on Android 14+ a swipe re-posts it immediately)
- *  - after [STALE_MS] without an update it turns into a reminder, and a one-time
- *    alerting nudge is posted (outside quiet hours)
+ * Tracker-only notifications (there's no always-on status notification):
+ *  - after [STALE_MS] without an update, one dismissible check-in reminder (outside quiet hours)
+ *  - reminders sent by an observer ([showNudge])
  */
 object MoodNotifier {
     const val STALE_MS = 4 * 60 * 60 * 1000L
@@ -62,7 +58,7 @@ object MoodNotifier {
         NotificationManagerCompat.from(context).cancel(ID_REMIND)
     }
 
-    /** Redraw the status notification and fire the stale reminder if due. */
+    /** Fire the stale-mood reminder if due (and clear it once the mood is fresh). */
     fun refresh(context: Context) {
         val s = Session(context)
         if (!s.loggedIn || s.role != "tracker" || !canNotify(context)) return
@@ -73,29 +69,8 @@ object MoodNotifier {
         val age = ageMs(s.myMoodAt)
         val stale = mood == null || age >= STALE_MS
 
-        val tags = tagsText(s.myTags)
-        val (title, text) = when {
-            mood == null -> "How are you feeling?" to "Tap to set your mood"
-            stale -> "${mood.label} · ${relativeTime(s.myMoodAt)}" to
-                "Still feeling ${mood.label.lowercase()}? Tap to update"
-            else -> (if (tags.isEmpty()) mood.label else "${mood.label} · $tags") to
-                "Set ${relativeTime(s.myMoodAt)} · tap to change"
-        }
-
-        val status = NotificationCompat.Builder(context, CH_STATUS)
-            .setSmallIcon(R.drawable.ic_stat_mood)
-            .apply { mood?.let { setColor(it.color.toArgb()) } } // tints the icon with the mood color
-            .setContentTitle(title)
-            .setContentText(text)
-            .setContentIntent(openApp(context))
-            .setDeleteIntent(repostIntent(context))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-        nm.notify(ID_STATUS, status)
+        // No always-on status notification any more; clear the one older versions left behind.
+        nm.cancel(ID_STATUS)
 
         if (!stale) {
             nm.cancel(ID_REMIND)
@@ -144,10 +119,7 @@ object MoodNotifier {
 
     private fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_STATUS, "Current mood", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "Always-on notification showing your current mood"
-            setShowBadge(false)
-        })
+        nm.deleteNotificationChannel(CH_STATUS)   // old "Current mood" channel
         nm.createNotificationChannel(NotificationChannel(CH_REMIND, "Check-in reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Nudge when your mood hasn't been updated in 4 hours"
         })
@@ -159,12 +131,6 @@ object MoodNotifier {
     private fun openApp(context: Context) = PendingIntent.getActivity(
         context, 0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
-
-    private fun repostIntent(context: Context) = PendingIntent.getBroadcast(
-        context, 1,
-        Intent(context, NotifReceiver::class.java).setAction(NotifReceiver.ACTION_REPOST),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 

@@ -65,9 +65,8 @@ logging out, neither is offered.
 
 - A mood **stays in effect until it's changed**, including across midnight and month boundaries. Time only counts
   as *unlogged* before the tracker's very first check-in.
-- To keep it accurate, the tracker's phone shows a **persistent "current mood" notification** (like AccuBattery's).
-  Tapping it opens the app. After **4 hours** without an update it changes to a reminder, and one alerting nudge is
-  sent, but never between 22:00 and 08:00. Swiping it away just brings it back. Change these with `STALE_MS` and
+- To keep it accurate, after **4 hours** without an update the tracker gets one check-in reminder notification
+  (never between 22:00 and 08:00). There's no always-on notification. Change these with `STALE_MS` and
   `QUIET_START`/`QUIET_END` in `notify/MoodNotifier.kt`.
 - Three views switch every chart on the page:
   - **Moods:** time in each of the six moods.

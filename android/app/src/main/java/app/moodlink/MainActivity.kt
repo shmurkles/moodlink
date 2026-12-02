@@ -111,7 +111,7 @@ private fun App(s: Session, api: Api, amend: MutableState<String?>) {
                 runCatching { api.refreshMyMood() }
             }
         }
-        MoodNotifier.start(ctx) // shows the status notification for trackers, clears it otherwise
+        MoodNotifier.start(ctx) // stale-mood reminders for trackers; clears everything otherwise
         WidgetRoles.apply(ctx, if (s.loggedIn) s.role else "") // widget picker offers only your role's widget
     }
 
