@@ -16,18 +16,21 @@ Six color moods, one tap to set. There are **no scores**, because moods aren't o
 
 | Mood | Color | Optional sub-mood tags |
 |---|---|---|
-| Bright | `#FFB300` amber | giddy, flirty, affectionate, horny, playful, confident, energized |
+| Bright | `#FFB300` amber | giddy, flirty, affectionate, playful, confident, energized |
 | Calm | `#43A047` green | content, relaxed, cozy, focused, grounded |
 | Low | `#1E88E5` blue | sad, lonely, longing, tearful, hopeless, unmotivated, flat / numb |
 | Anxious | `#8E24AA` purple | on edge, overwhelmed, out of control, insecure, rejection-sensitive, panicky |
 | Irritable | `#E53935` red | frustrated, snappy, angry, impatient, touchy, everyone's annoying |
 | Drained | `#90A4AE` blue-grey | tired, foggy, can't focus, sleepy, achey |
 
-**Body** tags, separate from mood: nausea, cramping, bloating, headaches.
+**Body** tags, separate from mood: nausea, cramping, bloating, headaches, horny. A "+ Custom" chip at the end of
+the Body row opens a free-text note.
 
-Tapping a tile logs the mood right away (from the widget too). In the app, a panel under the grid offers that mood's
-tags, body tags and a note. Every tap saves, and there's no extra screen. The mood and time of an entry can't be edited
-afterwards, only its tags and note.
+On the widget, tapping a tile logs the mood right away. In the app, the tiles, tags and note are a draft until you
+press **Submit** (just above the divider). The button then reads "Submitted" until something changes. Switching mood
+clears that mood's sub-moods, but body tags and the note carry over. The background shows soft bands of the mood's
+color rising from the Submit button, and a brighter set goes out on each submit. The mood and time of an entry can't
+be edited afterwards, only its tags and note.
 
 To change the set, edit these together: a new migration in `server/pocketbase/pb_migrations/` (allowed values),
 `MOODS` in `server/pocketbase/pb_hooks/utils.js`, and `android/.../Mood.kt`.
@@ -46,11 +49,16 @@ is connected (see below).
   Tapping it opens the app. After **4 hours** without an update it changes to a reminder, and one alerting nudge is
   sent, but never between 22:00 and 08:00. Swiping it away just brings it back. Change these with `STALE_MS` and
   `QUIET_START`/`QUIET_END` in `notify/MoodNotifier.kt`.
-- **Month donut:** share of time in each mood.
-- **Week by week:** one small donut per Monday–Sunday week.
-- **Calendar:** each day is split top to bottom into color bands sized by time in each mood. Tap a day for the
-  breakdown.
-- **Most used details:** how often each tag was picked this month.
+- Three views switch every chart on the page:
+  - **Moods:** time in each of the six moods.
+  - **Details:** time in each sub-mood. A check-in with several sub-moods splits its time evenly. Sub-moods are shades
+    of their mood's color, so you can tell which mood they belong to. Time with no sub-mood picked shows as a pale
+    "Mood (no detail)".
+  - **Body:** one bar per symptom, colored by the mood at the time.
+- **Month summary**, then **week by week** (one small donut per Monday–Sunday week), then a **calendar** where each
+  day is split top to bottom into color bands. Tap a day to see its 24-hour timeline and breakdown below.
+- The app computes these from the raw check-ins. The server's `/api/mood/stats` route is still there for other
+  clients.
 - The stats math has a hand-checked test with a fake month (`node server/tests/stats_test.js`): carry-over from the
   previous month, partial days, days before the first check-in, future days, and tag counts.
 - Days are grouped in the tracker's timezone (the tracker's phone sends its UTC offset).

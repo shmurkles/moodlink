@@ -6,6 +6,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,8 +22,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -29,10 +38,10 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.appwidget.updateAll
 import app.moodlink.notify.MoodNotifier
 import app.moodlink.push.PushService
+import app.moodlink.ui.MoodWaves
 import app.moodlink.ui.StatsScreen
 import app.moodlink.widget.ObserverWidget
 import app.moodlink.widget.TrackerWidget
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -164,7 +173,21 @@ fun MoodGrid(selected: Mood?, selectedSince: String = "", onPick: (Mood) -> Unit
                 row.forEach { m ->
                     val isSel = m == selected
                     Box(
-                        Modifier.weight(1f).height(76.dp).clip(RoundedCornerShape(18.dp))
+                        Modifier.weight(1f).height(76.dp)
+                            // selected tile: a soft glow in its own color fading out from the stroke
+                            .then(if (isSel) Modifier.drawBehind {
+                                val steps = 10
+                                for (i in steps downTo 1) {
+                                    val grow = (i * 1.4f).dp.toPx()
+                                    drawRoundRect(
+                                        m.color.copy(alpha = 0.10f * (1f - i / (steps + 1f))),
+                                        topLeft = Offset(-grow, -grow),
+                                        size = Size(size.width + grow * 2, size.height + grow * 2),
+                                        cornerRadius = CornerRadius(18.dp.toPx() + grow),
+                                    )
+                                }
+                            } else Modifier)
+                            .clip(RoundedCornerShape(18.dp))
                             .background(if (isSel) m.color else m.color.copy(alpha = 0.22f))
                             .then(if (isSel) Modifier.border(3.dp, Color.Black.copy(alpha = 0.25f), RoundedCornerShape(18.dp)) else Modifier)
                             .clickable { onPick(m) },
@@ -187,7 +210,7 @@ fun MoodGrid(selected: Mood?, selectedSince: String = "", onPick: (Mood) -> Unit
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TagChips(tags: List<Tag>, selected: Set<String>, accent: Color, onToggle: (String) -> Unit) {
+fun TagChips(tags: List<Tag>, selected: Set<String>, accent: Color, trailing: @Composable () -> Unit = {}, onToggle: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         tags.forEach { t ->
             FilterChip(
@@ -197,106 +220,126 @@ fun TagChips(tags: List<Tag>, selected: Set<String>, accent: Color, onToggle: (S
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.copy(alpha = 0.35f)),
             )
         }
+        trailing()
     }
 }
-
-/** Save feedback under the mood grid: "Saving…" -> "✓ Bright saved" (fades) or an error that stays. */
-private data class SaveStatus(val text: String, val ok: Boolean, val done: Boolean)
 
 @Composable
 private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () -> Unit) {
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val haptic = LocalHapticFeedback.current
-    fun savedTags() = s.myTags.split(',').filter { it.isNotBlank() }.toSet()
+    fun savedTagSet() = s.myTags.split(',').filter { it.isNotBlank() }.toSet()
 
-    var current by remember { mutableStateOf(Mood.of(s.myMood)) }
-    var tags by remember { mutableStateOf(savedTags()) }
-    var note by remember { mutableStateOf(s.myNote) }
-    var showBody by remember { mutableStateOf(tags.any { t -> BODY_TAGS.any { it.key == t } }) }
-    var showNote by remember { mutableStateOf(s.myNote.isNotBlank()) }
+    // What's on the server...
+    var savedMood by remember { mutableStateOf(Mood.of(s.myMood)) }
+    var savedTags by remember { mutableStateOf(savedTagSet()) }
+    var savedNote by remember { mutableStateOf(s.myNote) }
+    var savedAt by remember { mutableStateOf(s.myMoodAt) }
+    // ...and what's being edited. Nothing is sent until Submit.
+    var mood by remember { mutableStateOf(savedMood) }
+    var tags by remember { mutableStateOf(savedTags) }
+    var note by remember { mutableStateOf(savedNote) }
+
+    var showBody by remember { mutableStateOf(tags.any { it in BODY_KEYS }) }
+    var showNote by remember { mutableStateOf(note.isNotBlank()) }
     var invite by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf<SaveStatus?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val burst = remember { Animatable(0f) }
 
+    fun loadSaved() {
+        savedMood = Mood.of(s.myMood); savedTags = savedTagSet(); savedNote = s.myNote; savedAt = s.myMoodAt
+        mood = savedMood; tags = savedTags; note = savedNote
+    }
     // Pick up moods set from the widget / another device.
-    LaunchedEffect(Unit) {
-        runCatching { api.refreshMyMood() }
-        current = Mood.of(s.myMood); tags = savedTags(); note = s.myNote
-    }
-    // Success messages fade after a few seconds; errors stay until the next try.
-    LaunchedEffect(status) {
-        if (status?.ok == true && status?.done == true) { delay(3000); status = null }
-    }
+    LaunchedEffect(Unit) { runCatching { api.refreshMyMood() }; loadSaved() }
 
-    suspend fun refreshSurfaces() {
-        TrackerWidget().updateAll(ctx)
-        MoodNotifier.refresh(ctx)
-    }
-    fun saveDetails() = scope.launch {
-        status = SaveStatus("Saving…", ok = true, done = false)
+    val dirty = mood != null && (mood != savedMood || tags != savedTags || note != savedNote)
+
+    fun submit() = scope.launch {
+        val m = mood ?: return@launch
+        saving = true; error = ""
         try {
-            api.updateDetails(tags.toList(), note)
-            status = SaveStatus("✓ Details saved", ok = true, done = true)
-            refreshSurfaces()
+            if (m != savedMood) api.logMood(m)
+            if (tags.isNotEmpty() || note.isNotBlank() || m == savedMood) api.updateDetails(tags.toList(), note)
+            loadSaved()
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            TrackerWidget().updateAll(ctx)
+            MoodNotifier.refresh(ctx)
+            burst.snapTo(0f)
+            burst.animateTo(1f, tween(1800, easing = LinearEasing))
+            burst.snapTo(0f)
         } catch (e: Exception) {
-            status = SaveStatus("Not saved: ${e.message ?: "network error"}", ok = false, done = true)
-        }
+            error = "Not saved: ${e.message ?: "network error"}"
+        } finally { saving = false }
     }
 
-    Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("How are you?", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+    var boxTop by remember { mutableStateOf(0f) }
+    var submitY by remember { mutableStateOf<Float?>(null) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { boxTop = it.positionInRoot().y }) {
+        // Bands of the mood's color rising from the Submit button; a brighter set goes out on submit.
+        MoodWaves(mood?.color, burst.value, submitY?.let { it - boxTop }, Modifier.matchParentSize())
 
-        MoodGrid(current, relativeTime(s.myMoodAt)) { m ->
-            scope.launch {
-                status = SaveStatus("Saving…", ok = true, done = false)
-                try {
-                    api.logMood(m)
-                    current = m; tags = emptySet(); note = ""
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    status = SaveStatus("✓ ${m.label} saved", ok = true, done = true)
-                    refreshSurfaces()
-                } catch (e: Exception) {
-                    status = SaveStatus("Not saved: ${e.message ?: "network error"}", ok = false, done = true)
+        Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("How are you?", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+
+            MoodGrid(mood) { m ->
+                if (m != mood) {
+                    // sub-moods belong to one mood; body tags and the note carry over
+                    tags = if (m == savedMood) savedTags else tags.filter { it in BODY_KEYS }.toSet()
+                    mood = m
                 }
             }
-        }
 
-        status?.let { st ->
-            Text(
-                st.text,
-                Modifier.clip(RoundedCornerShape(50))
-                    .background(if (st.ok) Color(0xFFE8F5E9) else Color(0xFFFFEBEE))
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                color = if (st.ok) Color(0xFF2E7D32) else Color(0xFFC62828),
-                fontWeight = FontWeight.Medium,
-            )
-        }
+            mood?.let { m ->
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(m.color.copy(alpha = 0.10f)).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("More specific? (optional)", fontWeight = FontWeight.Medium)
+                    TagChips(m.tags, tags, m.color) { k -> tags = if (k in tags) tags - k else tags + k }
+                    TextButton(onClick = { showBody = !showBody }, contentPadding = PaddingValues(0.dp)) {
+                        Text(if (showBody) "Body ▴" else "Body ▾")
+                    }
+                    if (showBody) TagChips(BODY_TAGS, tags, Color(0xFF78909C), trailing = {
+                        // custom note lives in the body row, right after the last symptom
+                        FilterChip(
+                            selected = showNote || note.isNotBlank(),
+                            onClick = { showNote = !showNote },
+                            label = { Text(if (note.isNotBlank() && !showNote) "\"${note.take(16)}${if (note.length > 16) "..." else ""}\"" else "+ Custom") },
+                        )
+                    }) { k -> tags = if (k in tags) tags - k else tags + k }
+                    if (showBody && showNote) {
+                        OutlinedTextField(note, { note = it.take(280) }, placeholder = { Text("Write your own…") }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
 
-        // Optional detail for the current mood. Every chip tap saves immediately.
-        current?.let { m ->
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(m.color.copy(alpha = 0.10f)).padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            // Submit: colored + enabled when there are changes; afterwards it stays as a quiet "Submitted".
+            val c = mood?.color ?: Color(0xFFBDBDBD)
+            Button(
+                onClick = { submit() },
+                enabled = dirty && !saving,
+                modifier = Modifier.fillMaxWidth().height(54.dp)
+                    .onGloballyPositioned { submitY = it.positionInRoot().y + it.size.height / 2f },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = c, contentColor = mood?.onColor() ?: Color.White,
+                    disabledContainerColor = c.copy(alpha = 0.18f), disabledContentColor = Color(0xFF2E7D32),
+                ),
             ) {
-                Text("More specific? (optional)", fontWeight = FontWeight.Medium)
-                TagChips(m.tags, tags, m.color) { k -> tags = if (k in tags) tags - k else tags + k; saveDetails() }
-                TextButton(onClick = { showBody = !showBody }, contentPadding = PaddingValues(0.dp)) {
-                    Text(if (showBody) "Body ▴" else "Body ▾")
-                }
-                if (showBody) TagChips(BODY_TAGS, tags, Color(0xFF78909C)) { k -> tags = if (k in tags) tags - k else tags + k; saveDetails() }
-                TextButton(onClick = { showNote = !showNote }, contentPadding = PaddingValues(0.dp)) {
-                    Text(when {
-                        showNote -> "− Custom"
-                        note.isNotBlank() -> "+ Custom: “${note.take(24)}${if (note.length > 24) "…" else ""}”"
-                        else -> "+ Custom"
-                    })
-                }
-                if (showNote) {
-                    OutlinedTextField(note, { note = it.take(280) }, placeholder = { Text("Write your own…") }, modifier = Modifier.fillMaxWidth())
-                    if (note != s.myNote) TextButton(onClick = { saveDetails() }) { Text("Save note") }
-                }
+                Text(
+                    when {
+                        saving -> "Submitting..."
+                        dirty -> if (mood != savedMood) "Submit ${mood?.label}" else "Update"
+                        savedMood != null -> "Submitted"
+                        else -> "Pick a mood"
+                    },
+                    fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                )
             }
-        }
+            if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+
         HorizontalDivider()
         Button(onClick = onStats, modifier = Modifier.fillMaxWidth()) { Text("My stats") }
         OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
@@ -307,6 +350,7 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onLogout: () 
             Text(invite, fontSize = 34.sp, letterSpacing = 6.sp)
         }
         TextButton(onClick = onLogout) { Text("Log out") }
+        }
     }
 }
 

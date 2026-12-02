@@ -1,6 +1,7 @@
 package app.moodlink
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
 data class Tag(val key: String, val label: String)
 
@@ -12,8 +13,7 @@ data class Tag(val key: String, val label: String)
 enum class Mood(val key: String, val label: String, val color: Color, val tags: List<Tag>) {
     BRIGHT("bright", "Bright", Color(0xFFFFB300), listOf(
         Tag("giddy", "giddy"), Tag("flirty", "flirty"), Tag("affectionate", "affectionate"),
-        Tag("horny", "horny"), Tag("playful", "playful"), Tag("confident", "confident"),
-        Tag("energized", "energized"),
+        Tag("playful", "playful"), Tag("confident", "confident"), Tag("energized", "energized"),
     )),
     CALM("calm", "Calm", Color(0xFF43A047), listOf(
         Tag("content", "content"), Tag("relaxed", "relaxed"), Tag("cozy", "cozy"),
@@ -41,10 +41,12 @@ enum class Mood(val key: String, val label: String, val color: Color, val tags: 
     }
 }
 
-/** Physical symptoms, separate from mood. */
+/** Physical symptoms / states, separate from mood (they can go with any mood, e.g. angry + horny). */
 val BODY_TAGS = listOf(
     Tag("nausea", "nausea"), Tag("cramps", "cramping"), Tag("bloating", "bloating"), Tag("headache", "headaches"),
+    Tag("horny", "horny"),
 )
+val BODY_KEYS: Set<String> = BODY_TAGS.map { it.key }.toSet()
 
 private val ALL_TAGS: Map<String, Tag> =
     (Mood.entries.flatMap { it.tags } + BODY_TAGS).associateBy { it.key }
@@ -56,3 +58,15 @@ fun moodOfTag(key: String): Mood? = Mood.entries.firstOrNull { m -> m.tags.any {
 
 /** Readable text on top of a mood color. */
 fun Mood.onColor(): Color = if (this == Mood.BRIGHT || this == Mood.DRAINED) Color(0xFF1F1F1F) else Color.White
+
+/**
+ * Each sub-mood gets its own shade of its parent mood's color (darker -> lighter in list order),
+ * so details read as "belongs to Bright" without saying it. Body tags are blue-grey.
+ */
+fun tagColor(key: String): Color {
+    val m = moodOfTag(key) ?: return Color(0xFF78909C)
+    val n = m.tags.size
+    val i = m.tags.indexOfFirst { it.key == key }
+    val f = if (n <= 1) 0f else -0.5f + 1f * i / (n - 1)
+    return if (f < 0) lerp(m.color, Color.Black, -f * 0.7f) else lerp(m.color, Color.White, f * 0.75f)
+}

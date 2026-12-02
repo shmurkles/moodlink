@@ -220,8 +220,14 @@ class Api(private val s: Session) {
         val f = pbTime(from)
         val t = pbTime(to)
         val before = listEntries("user = '$trackerId' && created < '$f'", "-created", 1)
-        val inRange = listEntries("user = '$trackerId' && created >= '$f' && created < '$t'", "created", 500)
+        val inRange = listEntries("user = '$trackerId' && created >= '$f' && created < '$t'", "created", 1000)
         return before + inRange
+    }
+
+    /** Display name of a tracker (yourself, or someone you observe). */
+    suspend fun trackerName(id: String): String {
+        val o = JSONObject(call("GET", "/api/collections/users/records/$id"))
+        return o.optString("name").ifBlank { o.optString("email") }
     }
 
     private suspend fun listEntries(filter: String, sort: String, perPage: Int): List<Entry> {
