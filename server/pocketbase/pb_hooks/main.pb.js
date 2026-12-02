@@ -55,11 +55,22 @@ routerAdd("GET", "/api/mood/watching", (e) => {
 }, $apis.requireAuth("users"));
 
 // ---------------------------------------------------------------------------
-// POST /api/mood/invite -> { code, expires }   (tracker only, valid 24h)
+// POST /api/mood/invite -> { code, expires }   (tracker only, valid 24h, one new code per 2 minutes)
 // ---------------------------------------------------------------------------
 routerAdd("POST", "/api/mood/invite", (e) => {
   if (e.auth.getString("role") !== "tracker") throw new ForbiddenError("only trackers can invite observers");
   const u = require(`${__hooks}/utils.js`);
+
+  // Cooldown: one new code every 2 minutes per tracker.
+  const COOLDOWN_MS = 2 * 60 * 1000;
+  const recent = $app.findRecordsByFilter("invites", "tracker = {:t}", "-created", 1, 0, { t: e.auth.id });
+  if (recent.length > 0) {
+    const age = Date.now() - new Date(recent[0].getString("created").replace(" ", "T")).getTime();
+    if (age < COOLDOWN_MS) {
+      const wait = Math.ceil((COOLDOWN_MS - age) / 1000);
+      throw new ApiError(429, "You can make a new code in " + wait + "s.", { retryAfter: wait });
+    }
+  }
 
   const rec = new Record($app.findCollectionByNameOrId("invites"));
   const code = $security.randomStringWithAlphabet(6, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789");

@@ -197,8 +197,10 @@ class Api(private val s: Session) {
     }
 
     /** Refresh the cached "who I'm watching" values used by the observer widget. */
-    suspend fun refreshWatchCache() {
-        val list = watching()
+    suspend fun refreshWatchCache() = cacheWatched(watching())
+
+    /** Store the watched person's latest check-in so the widget and the app can show it instantly. */
+    fun cacheWatched(list: List<Watched>) {
         val w = list.firstOrNull { it.id == s.watchId } ?: list.firstOrNull() ?: return
         s.watchId = w.id
         s.watchName = w.name
@@ -206,6 +208,14 @@ class Api(private val s: Session) {
         s.watchTags = w.latest?.tags.orEmpty().joinToString(",")
         s.watchNote = w.latest?.note.orEmpty()
         s.watchAt = w.latest?.at.orEmpty()
+    }
+
+    /** The last-known watched person from the cache (null if none), shown before the network answers. */
+    fun cachedWatched(): Watched? {
+        if (s.watchId.isEmpty()) return null
+        val mood = Mood.of(s.watchMood)
+        return Watched(s.watchId, s.watchName,
+            if (mood == null) null else Latest(mood, s.watchTags.split(',').filter { it.isNotBlank() }, s.watchNote, s.watchAt))
     }
 
     // ---- shared --------------------------------------------------------------

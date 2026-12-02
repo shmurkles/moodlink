@@ -61,7 +61,9 @@ http.createServer((req, res) => {
       const invalid = [];
       out.responses.forEach((r, i) => {
         if (!r.success && r.error && DEAD_TOKEN_CODES.has(r.error.code)) invalid.push(tokens[i]);
+        if (!r.success) console.warn(`FCM rejected device ${i + 1}/${tokens.length}:`, r.error && r.error.code, "-", r.error && r.error.message);
       });
+      console.log(`sent ${data.type || "push"} to ${out.successCount}/${tokens.length} device(s)`);
       reply(res, 200, { sent: out.successCount, invalid });
     } catch (err) {
       console.error("FCM error", err);

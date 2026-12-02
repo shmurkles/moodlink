@@ -46,11 +46,12 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
     var title by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(StatMode.MOODS) }
-    var selectedDay by remember { mutableStateOf<LocalDate?>(LocalDate.now()) }
+    // null = whole month; tapping a calendar day switches the one chart at the top to that day
+    var selectedDay by remember { mutableStateOf<LocalDate?>(null) }
 
     LaunchedEffect(month) {
         entries = null; error = ""
-        selectedDay = if (YearMonth.now() == month) LocalDate.now() else null
+        selectedDay = null
         try {
             entries = api.entries(trackerId, month.atDay(1).atStartOfDay(zone).toInstant(),
                 month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant())
@@ -80,8 +81,25 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
         val monthEnd = month.plusMonths(1).atDay(1).atStartOfDay(zone).toInstant()
         val monthSpans = remember(list, month) { spans(list, monthStart, monthEnd, now) }
 
-        // ---- Month summary ----------------------------------------------------------
-        Summary(mode, monthSpans, 150.dp)
+        // ---- The one chart: the month, or the tapped day ------------------------------
+        val day = selectedDay
+        if (day == null) {
+            Text("${month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} overall", fontWeight = FontWeight.SemiBold)
+            Summary(mode, monthSpans, 150.dp)
+        } else {
+            val ds = day.atStartOfDay(zone).toInstant()
+            val de = day.plusDays(1).atStartOfDay(zone).toInstant()
+            val daySpans = monthSpans.clip(ds, de)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${day.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())}, " +
+                    "${day.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${day.dayOfMonth}",
+                    Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { selectedDay = null }) { Text("Show month") }
+            }
+            Timeline(daySpans, ds, de, mode, Modifier.fillMaxWidth().height(22.dp))
+            HourAxis(Modifier.fillMaxWidth())
+            Summary(mode, daySpans, 150.dp)
+        }
 
         // ---- Weeks ------------------------------------------------------------------
         HorizontalDivider()
@@ -102,23 +120,8 @@ fun StatsScreen(api: Api, trackerId: String, onBack: () -> Unit) {
         // ---- Calendar ---------------------------------------------------------------
         HorizontalDivider()
         Text("Day by day", fontWeight = FontWeight.SemiBold)
-        Calendar(month, zone, monthSpans, mode, selectedDay) { selectedDay = it }
+        Calendar(month, zone, monthSpans, mode, selectedDay) { selectedDay = if (selectedDay == it) null else it }
 
-        selectedDay?.let { d ->
-            val ds = d.atStartOfDay(zone).toInstant()
-            val de = d.plusDays(1).atStartOfDay(zone).toInstant()
-            val daySpans = monthSpans.clip(ds, de)
-            ElevatedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())}, " +
-                        "${d.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${d.dayOfMonth}",
-                        fontWeight = FontWeight.SemiBold)
-                    Timeline(daySpans, ds, de, mode, Modifier.fillMaxWidth().height(22.dp))
-                    HourAxis(Modifier.fillMaxWidth())
-                    Summary(mode, daySpans, 96.dp)
-                }
-            }
-        }
     }
 }
 

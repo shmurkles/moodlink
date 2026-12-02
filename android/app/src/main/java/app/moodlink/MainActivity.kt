@@ -98,7 +98,7 @@ private fun App(s: Session, api: Api) {
     }
 
     // The whole app takes the day color: the last 24h average for the tracker (yourself, or who you watch).
-    var dayColor by remember { mutableStateOf<Color?>(null) }
+    var dayColor by remember { mutableStateOf(s.dayColorArgb.takeIf { it != 0L }?.let { Color(it.toULong() shl 32) }) }
     var dayColorTick by remember { mutableStateOf(0) }
     LaunchedEffect(screen, dayColorTick) {
         val who = when { !s.loggedIn -> ""; s.role == "tracker" -> s.userId; else -> s.watchId }
@@ -108,6 +108,7 @@ private fun App(s: Session, api: Api) {
         runCatching { api.entries(who, from, now) }
             .onSuccess {
                 dayColor = averageColor(spans(it, from, now, now))
+                s.dayColorArgb = dayColor?.let { c -> (c.value shr 32).toLong() } ?: 0L
                 android.util.Log.i("Moodlink", "day color: who=$who entries=${it.size} color=$dayColor")
             }
             .onFailure { android.util.Log.w("Moodlink", "day color failed", it) }
@@ -288,6 +289,14 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
     var showBody by remember { mutableStateOf(tags.any { it in BODY_KEYS }) }
     var showNote by remember { mutableStateOf(note.isNotBlank()) }
     var invite by remember { mutableStateOf("") }
+    var inviteError by remember { mutableStateOf("") }
+    // New invite codes: one every 2 minutes (the server enforces it too). Counts down on the button.
+    var inviteReadyAt by remember { mutableStateOf(0L) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(inviteReadyAt) {
+        while (System.currentTimeMillis() < inviteReadyAt) { nowMs = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) }
+        nowMs = System.currentTimeMillis()
+    }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     val burst = remember { Animatable(0f) }
@@ -405,11 +414,25 @@ private fun TrackerHome(s: Session, api: Api, onStats: () -> Unit, onSubmitted: 
         HorizontalDivider()
         // these follow the app theme, i.e. the 24h day color
         Button(onClick = onStats, modifier = Modifier.fillMaxWidth()) { Text("My stats") }
+        val waitS = ((inviteReadyAt - nowMs + 999) / 1000).coerceAtLeast(0)
         OutlinedButton(modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+            enabled = waitS == 0L,
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, disabledContainerColor = Color.White),
             onClick = {
-                scope.launch { invite = runCatching { api.createInvite() }.getOrElse { "Error: ${it.message}" } }
-            }) { Text("Invite an observer") }
+                scope.launch {
+                    inviteError = ""
+                    runCatching { api.createInvite() }
+                        .onSuccess { invite = it; inviteReadyAt = System.currentTimeMillis() + 120_000 }
+                        .onFailure { e ->
+                            inviteError = e.message ?: "Couldn't make a code"
+                            // server says wait: pick up its countdown
+                            Regex("in ([0-9]+)s").find(inviteError)?.let { inviteReadyAt = System.currentTimeMillis() + it.groupValues[1].toLong() * 1000 }
+                        }
+                }
+            }) {
+            Text(if (waitS > 0) "New code in %d:%02d".format(waitS / 60, waitS % 60) else if (invite.isEmpty()) "Invite an observer" else "New invite code")
+        }
+        if (inviteError.isNotEmpty() && waitS == 0L) Text(inviteError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
         if (invite.isNotEmpty()) {
             val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
             var copied by remember(invite) { mutableStateOf(false) }
@@ -440,7 +463,8 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var nudgeStatus by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var list by remember { mutableStateOf<List<Watched>>(emptyList()) }
+    // Start from the cached card so the screen isn't empty while the server answers.
+    var list by remember { mutableStateOf(listOfNotNull(api.cachedWatched())) }
     var loaded by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
@@ -449,7 +473,7 @@ private fun ObserverHome(s: Session, api: Api, onStats: (String) -> Unit, onLoad
         try {
             list = api.watching()
             loaded = true
-            api.refreshWatchCache()
+            api.cacheWatched(list)
             ObserverWidget().updateAll(ctx)
             onLoaded() // the person being watched is known now, so the theme can take their day color
         } catch (e: Exception) { error = e.message ?: "Failed" }

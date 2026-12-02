@@ -42,6 +42,9 @@ class Session(context: Context) {
     /** epoch millis of the last successful session renewal */
     var authRefreshedAt: Long get() = str("authRefreshedAt").toLongOrNull() ?: 0L; set(v) = put("authRefreshedAt", v.toString())
 
+    /** Last 24h day color as ARGB (0 = none yet), so the theme is right from the first frame. */
+    var dayColorArgb: Long get() = str("dayColorArgb").toLongOrNull() ?: 0L; set(v) = put("dayColorArgb", v.toString())
+
     val loggedIn get() = token.isNotEmpty()
 
     fun clear() {
